@@ -12,7 +12,21 @@
 | `sources/2028/교육부_보도자료/` | 2028 수능 일정·대입 준비 관련 교육부 보도자료 원문 |
 | `sources/2028/SOURCES.json` | 각 파일의 출처 주소와 게시일 |
 | `data/2028/` | 원문에서 변환한 데이터(CSV)와 검증 결과 |
-| `scripts/` | 변환 스크립트 |
+| `scripts/` | 변환 스크립트, 조회 도구(`query.py`) |
+| `templates/` | 학생 입력 정리 양식 |
+| `sources/참고자료_교하고_진로진학자료실/` | 교육부·교육청·대학 배포 입시 자료 |
+| `sources/컨설팅 프로그램/` | 구성 참고용 기존 엑셀 프로그램 |
+| `CLAUDE.md` | 대화형 상담 운영 지침 |
+
+## 사용 방식
+
+이 저장소를 연 Claude 세션에 학생의 성적·학생부 파일을 첨부하거나 조건을 말하면,
+세션이 `CLAUDE.md`의 절차에 따라 데이터와 스크립트로 답합니다. 직접 조회하려면:
+
+```bash
+python3 scripts/query.py --univ 서울대학교 --period 정시 --unit 경영
+python3 scripts/query.py --help
+```
 
 ## 데이터 현황
 

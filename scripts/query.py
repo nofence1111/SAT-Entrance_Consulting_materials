@@ -1,0 +1,125 @@
+"""2028학년도 모집인원 DB 조회 도구.
+
+대화형 상담에서 조건에 맞는 대학·전형·모집단위를 찾을 때 쓴다.
+모든 값은 data/2028/모집인원.csv(주요사항 4-1 변환본)에서 그대로 읽으며, 추정값을 만들지 않는다.
+
+예)
+  python3 scripts/query.py --univ 서울대 --period 정시 --unit 경영
+  python3 scripts/query.py --unit 컴퓨터 --region 서울 경기 --type 학생부위주(교과) --csv out.csv
+  python3 scripts/query.py --univ 연세 --group          # 전형 단위로 묶어 보기
+
+검색어는 부분 일치다. --univ 는 여러 개를 주면 하나라도 맞는 대학, --unit/--adm 은 모두 포함하는 행을 찾는다.
+"""
+import argparse
+import csv
+import sys
+from collections import OrderedDict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DB = ROOT / "data" / "2028" / "모집인원.csv"
+SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-1)」, 자료 기준일 2026. 10. 20."
+COLS = ["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "모집단위", "모집인원", "전형합계(원문)", "비고", "원문쪽"]
+
+
+def load():
+    with open(DB, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def search(rows, univ=(), unit=(), adm=(), period=(), type_=(), region=(), quota="정원내", include_zero=False):
+    out = []
+    # 정식 대학명을 그대로 주면 그 대학만 찾는다('서울대학교'가 '남서울대학교'에 걸리지 않게).
+    names = {r["대학명"] for r in rows}
+    exact = {t for t in univ if t in names}
+    for r in rows:
+        if quota and quota != "전체" and r["정원구분"] != quota:
+            continue
+        if univ and not any((r["대학명"] == t) if t in exact else (t in r["대학명"]) for t in univ):
+            continue
+        if unit and not all(t in r["모집단위"] for t in unit):
+            continue
+        if adm and not all(t in r["전형명"] for t in adm):
+            continue
+        # '정시'는 정시(가)·(나)·(다) 모두, '정시(가)'는 가군만
+        if period and not any(r["모집시기"] == p or r["모집시기"].startswith(p + "(") for p in period):
+            continue
+        if type_ and r["전형유형"] not in type_:
+            continue
+        if region and r["지역"] not in region:
+            continue
+        if not include_zero and r["모집인원"] == "0" and r["전형합계(원문)"] == "0":
+            continue
+        out.append(r)
+    return out
+
+
+def count_text(r):
+    if r["모집인원"] == "0" and r["전형합계(원문)"] != "0":
+        return f"전형 총 {r['전형합계(원문)']}명 내"
+    return r["모집인원"]
+
+
+def group(rows):
+    g = OrderedDict()
+    for r in rows:
+        k = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], r["전형유형"], r["전형명"])
+        e = g.setdefault(k, {"n": 0, "sum": 0, "total": r["전형합계(원문)"], "page": r["원문쪽"]})
+        e["n"] += 1
+        e["sum"] += int(r["모집인원"])
+    return g
+
+
+def md_table(head, lines):
+    out = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
+    out += ["| " + " | ".join(str(c).replace("|", "/") for c in l) + " |" for l in lines]
+    return "\n".join(out)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--univ", nargs="*", default=[], help="대학명(부분 일치, 하나라도)")
+    p.add_argument("--unit", nargs="*", default=[], help="모집단위(부분 일치, 모두)")
+    p.add_argument("--adm", nargs="*", default=[], help="전형명(부분 일치, 모두)")
+    p.add_argument("--period", nargs="*", default=[], help="수시 | 정시 | 정시(가) | 정시(나) | 정시(다) | 전형기간자율")
+    p.add_argument("--type", dest="type_", nargs="*", default=[], help="학생부위주(교과) | 학생부위주(종합) | 논술위주 | 수능위주 | 실기/실적위주 | 기타")
+    p.add_argument("--region", nargs="*", default=[], help="지역(서울, 경기 …)")
+    p.add_argument("--quota", default="정원내", choices=["정원내", "정원외", "전체"])
+    p.add_argument("--include-zero", action="store_true", help="모집인원 0명(수시 미충원 이월 등)도 포함")
+    p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
+    p.add_argument("--limit", type=int, default=60, help="화면 출력 행 수(기본 60, 0=전부)")
+    p.add_argument("--csv", help="결과 전체를 CSV로 저장할 경로")
+    a = p.parse_args(argv)
+
+    rows = search(load(), a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, a.include_zero)
+    total = sum(int(r["모집인원"]) for r in rows)
+    print(f"출처: {SOURCE}")
+    print(f"결과 {len(rows):,}건 · 모집단위별 모집인원 합 {total:,}명 · 대학 {len({r['대학명'] for r in rows})}곳\n")
+
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=COLS)
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+
+    if a.group:
+        g = group(rows)
+        items = list(g.items())
+        show = items if a.limit == 0 else items[: a.limit]
+        print(md_table(["대학", "캠퍼스", "시기", "정원", "전형유형", "전형명", "해당 모집단위 수", "해당 인원 합", "전형 전체(원문)", "쪽"],
+                       [[k[0], k[1], k[2], k[3], k[4], k[5], e["n"], e["sum"], e["total"], e["page"]] for k, e in show]))
+        if len(items) > len(show):
+            print(f"\n… 전형 {len(items) - len(show):,}개 더 있음 (--limit 0 또는 --csv)")
+    else:
+        show = rows if a.limit == 0 else rows[: a.limit]
+        print(md_table(["대학", "지역", "시기", "전형유형", "전형명", "모집단위", "인원", "쪽"],
+                       [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["지역"], r["모집시기"], r["전형유형"],
+                         r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), r["모집단위"], count_text(r), r["원문쪽"]] for r in show]))
+        if len(rows) > len(show):
+            print(f"\n… {len(rows) - len(show):,}건 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
