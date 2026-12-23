@@ -19,6 +19,7 @@ import pdfplumber
 ROOT = Path(__file__).resolve().parent.parent
 PDF = ROOT / "sources/2028/kcue_자료집/2028학년도 대학입학전형시행계획 주요사항(4-1).pdf"
 OUT = ROOT / "data/2028"
+PAGE_OFFSET = 3          # PDF 파일의 쪽 번호 - 책에 인쇄된 쪽 번호 (표지·목차 3쪽). '원문쪽' 열은 인쇄된 쪽 번호다.
 HEADER = ["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "모집단위별 모집인원", "합계"]
 
 
@@ -89,6 +90,19 @@ def split_units(s):
     return res, s[pos:]
 
 
+def join_name(tokens):
+    """대학명 칸의 글자를 줄(y) 순서로 이어 붙인다. 글자가 한 자씩 떨어져 두 줄로 인쇄된 쪽이 있어 y 로 줄을 먼저 나눈다."""
+    lines = []
+    for t, y in sorted(tokens, key=lambda v: v[1]):      # 안정 정렬: 같은 줄 안의 순서(x)는 유지
+        if lines and abs(y - lines[-1][0]) < 4:
+            lines[-1][1].append(t)
+        else:
+            lines.append((y, [t]))
+    name = "".join("".join(ts) for _, ts in lines)
+    m = re.fullmatch(r"(.+?)\1+", name)                  # 캠퍼스별로 이름 칸이 나뉘어 같은 이름이 거듭 인쇄된 쪽
+    return m.group(1) if m else name
+
+
 def main():
     with pdfplumber.open(PDF) as pdf:
         npages = len(pdf.pages)
@@ -103,7 +117,7 @@ def main():
         seg_start = prow[0]["top"] if prow else 0
         for r in prow:
             if r["지역"] == "소계":
-                cur["names"] += [t for t, y in page_names if seg_start <= y <= r["bottom"]]
+                cur["names"].append(join_name([(t, y) for t, y in page_names if seg_start <= y <= r["bottom"]]))
                 cur["소계"] = r["합계"]
                 cur["소계쪽"] = r["page"]
                 blocks.append(cur)
@@ -120,18 +134,18 @@ def main():
                 continue
             cur["rows"].append(r)
         if prow:
-            cur["names"] += [t for t, y in page_names if seg_start <= y <= prow[-1]["bottom"] + 1]
+            cur["names"].append(join_name([(t, y) for t, y in page_names if seg_start <= y <= prow[-1]["bottom"] + 1]))
     if cur["rows"]:
         blocks.append(cur)
 
-    rows_out, plan_out, issues, pooled, summary = [], [], [], [], []
+    rows_out, plan_out, issues, pooled, summary, name_variants = [], [], [], [], [], []
     grand = 0
     for b in blocks:
-        uniq = []
-        for t in b["names"]:
-            if t not in uniq:
-                uniq.append(t)
-        univ = "".join(uniq)
+        # 대학명은 쪽마다 반복 인쇄된다. 쪽별로 읽은 이름 가운데 가장 많이 나온 것을 쓴다.
+        cands = Counter(n for n in b["names"] if n)
+        univ = cands.most_common(1)[0][0] if cands else ""
+        if len(cands) > 1:
+            name_variants.append({"채택": univ, "쪽별로 읽힌 이름": dict(cands)})
         region = campus = ""
         total = 0
         parsed = []
@@ -167,10 +181,10 @@ def main():
             elif stated == 0:
                 note = "수시 미충원 이월 선발 등(합계 0)"
             plan_out.append([univ, region, campus, r["모집시기"], r["정원구분"], r["전형유형"], r["전형명"],
-                             stated, len(units), note, r["page"]])
+                             stated, len(units), note, r["page"] - PAGE_OFFSET, r["page"]])
             for name, v in units:
                 rows_out.append([univ, region, campus, r["모집시기"], r["정원구분"], r["전형유형"], r["전형명"],
-                                 name, v, stated, note, r["page"]])
+                                 name, v, stated, note, r["page"] - PAGE_OFFSET, r["page"]])
         try:
             sub = int((b["소계"] or "").replace(",", ""))
         except ValueError:
@@ -184,17 +198,17 @@ def main():
     with open(OUT / "모집인원.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "모집단위", "모집인원",
-                    "전형합계(원문)", "비고", "원문쪽"])
+                    "전형합계(원문)", "비고", "원문쪽", "PDF쪽"])
         w.writerows(rows_out)
     with open(OUT / "전형별_모집인원.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "전형합계(원문)",
-                    "모집단위수", "비고", "원문쪽"])
+                    "모집단위수", "비고", "원문쪽", "PDF쪽"])
         w.writerows(plan_out)
     report = {"원문": PDF.name, "자료기준일": "2026-10-20", "쪽수": npages, "대학수": len(blocks),
               "전형행수": len(plan_out), "모집단위행수": len(rows_out), "모집인원총합(대학 소계의 합)": grand,
               "대학 소계 일치": sum(1 for d in summary if d["소계"] is not None) - sum(1 for i in issues if "소계원문" in i),
-              "오류건수": len(issues), "오류": issues,
+              "오류건수": len(issues), "오류": issues, "대학명이 쪽마다 다르게 읽힌 경우": name_variants,
               "총원제 정원외 전형(모집단위 합≠전형합계, 원문 일러두기에 따른 정상)": len(pooled),
               "총원제 정원외 전형 목록": pooled, "대학별": summary}
     with open(OUT / "모집인원_검증.json", "w", encoding="utf-8") as f:

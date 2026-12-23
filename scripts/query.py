@@ -7,6 +7,7 @@
   python3 scripts/query.py --univ 서울대 --period 정시 --unit 경영
   python3 scripts/query.py --unit 컴퓨터 --region 서울 경기 --type 학생부위주(교과) --csv out.csv
   python3 scripts/query.py --univ 연세 --group          # 전형 단위로 묶어 보기
+  python3 scripts/query.py --min --univ 고려대학교 --unit 경영   # 수능 최저학력기준(자료집 4-2)
 
 검색어는 부분 일치다. --univ 는 여러 개를 주면 하나라도 맞는 대학, --unit/--adm 은 모두 포함하는 행을 찾는다.
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "data" / "2028" / "모집인원.csv"
 SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-1)」, 자료 기준일 2026. 10. 20."
-COLS = ["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "모집단위", "모집인원", "전형합계(원문)", "비고", "원문쪽"]
+COLS = ["대학명", "지역", "캠퍼스", "모집시기", "정원구분", "전형유형", "전형명", "모집단위", "모집인원", "전형합계(원문)", "비고", "원문쪽", "PDF쪽"]
 
 
 def load():
@@ -70,6 +71,34 @@ def group(rows):
     return g
 
 
+MIN_DB = ROOT / "data" / "2028" / "수능최저.csv"
+MIN_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-2)」 최저학력기준 표, 자료 기준일 2026. 10. 20."
+
+
+def show_minimum(a):
+    with open(MIN_DB, encoding="utf-8-sig", newline="") as f:
+        rows = [dict(r, 모집단위=r["모집단위목록"]) for r in csv.DictReader(f)]
+    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+    print(f"출처: {MIN_SOURCE}")
+    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
+    print("※ 이 표에 행이 없는 전형은 자료집 4-2의 최저학력기준 표에 기재되지 않은 전형이다. '기준 없음'으로 단정하지 말고 모집요강으로 확인한다.\n")
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k != "모집단위"] if rows else ["대학명"], extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+    show = rows if a.limit == 0 else rows[: a.limit]
+    cut = lambda t, n: t if len(t) <= n else t[:n] + "…"
+    print(md_table(["대학", "시기", "전형명", "모집단위", "인원", "반영 영역 수", "최저학력기준 세부내용", "비고", "쪽"],
+                   [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["모집시기"],
+                     r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), cut(r["모집단위목록"], 70 if a.limit else 10000),
+                     r["모집인원"], r["반영영역수"], r["세부내용"] or "(원문 빈칸)", r["비고"], r["원문쪽"]] for r in show]))
+    if len(rows) > len(show):
+        print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
 def md_table(head, lines):
     out = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
     out += ["| " + " | ".join(str(c).replace("|", "/") for c in l) + " |" for l in lines]
@@ -87,10 +116,13 @@ def main(argv=None):
     p.add_argument("--quota", default="정원내", choices=["정원내", "정원외", "전체"])
     p.add_argument("--include-zero", action="store_true", help="모집인원 0명(수시 미충원 이월 등)도 포함")
     p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
+    p.add_argument("--min", dest="minimum", action="store_true", help="모집인원 대신 수능 최저학력기준(자료집 4-2)을 조회")
     p.add_argument("--limit", type=int, default=60, help="화면 출력 행 수(기본 60, 0=전부)")
     p.add_argument("--csv", help="결과 전체를 CSV로 저장할 경로")
     a = p.parse_args(argv)
 
+    if a.minimum:
+        return show_minimum(a)
     rows = search(load(), a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, a.include_zero)
     total = sum(int(r["모집인원"]) for r in rows)
     print(f"출처: {SOURCE}")
