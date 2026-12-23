@@ -35,6 +35,16 @@ def clean(s):
     return (s or "").replace("\n", "").strip()
 
 
+def spread(line):
+    """양쪽 맞춤 때문에 글자가 한 자씩 떨어져 인쇄된 줄인가(한 글자짜리 덩어리가 4개 이상 이어짐). 그런 줄은 글자를 모두 붙인다."""
+    run = 0
+    for w in line:
+        run = run + 1 if len(w["text"]) == 1 else 0
+        if run >= 4:
+            return True
+    return False
+
+
 def cell_text(words, x0, x1, top, bottom, glue=False):
     """칸 안의 글자를 줄 단위로 모아 잇는다. glue=True 면 줄 사이를 무조건 붙인다."""
     sel = [w for w in words
@@ -51,7 +61,7 @@ def cell_text(words, x0, x1, top, bottom, glue=False):
     out = ""
     for i, line in enumerate(lines):
         line.sort(key=lambda w: w["x0"])
-        text = (" " if not glue else "").join(w["text"] for w in line)
+        text = (" " if not glue and not spread(line) else "").join(w["text"] for w in line)
         if i == 0:
             out = text
             continue
@@ -123,7 +133,7 @@ def parse_page(n):
                 top, bottom = max(c[1] for c in own), min(c[3] for c in own)
                 vals = []
                 for k in range(1, 21):
-                    glue = k in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 17, 18, 19)
+                    glue = k != 20            # 세부내용 칸만 띄어쓰기를 살린다
                     vals.append(cell_text(words, xs[k][0], xs[k][1], top, bottom, glue=glue))
                 d = dict(zip(FIELDS, vals))
                 mid = (top + bottom) / 2

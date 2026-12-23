@@ -1,3 +1,4 @@
 students/
+output/
 __pycache__/
 *.pyc

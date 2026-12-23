@@ -1,0 +1,80 @@
+"""학생 입력 파일(students/*.json) 점검과 확인표 출력.
+
+스캔한 성적표·학생부에서 읽은 값을 templates/student.example.json 형식으로 저장한 뒤 이 도구로 점검한다.
+값의 범위와 빠진 항목을 검사하고, 사용자에게 되짚어 보여 줄 확인표(마크다운)를 출력한다.
+'읽기상태' 항목에 적힌 칸(흐림·가림 등)은 확인표에 그대로 표시된다. 값을 고치거나 채우지 않는다.
+
+사용법: python3 scripts/student_check.py students/이름.json
+"""
+import json
+import sys
+
+SCORED = ["국어", "수학", "통합사회", "통합과학"]          # 표준점수·백분위·등급
+GRADE_ONLY = ["영어", "한국사", "제2외국어/한문"]           # 등급만 (2028학년도 수능 기본계획)
+RANGE = {"표준점수": (0, 200), "백분위": (0, 100), "등급": (1, 9)}
+
+
+def check_value(name, key, v, problems):
+    if v is None:
+        return "미입력"
+    lo, hi = RANGE[key]
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+        problems.append(f"{name} {key} 값 {v!r} 이(가) 범위({lo}~{hi}) 밖")
+        return f"{v} ⚠"
+    return str(v)
+
+
+def main(path):
+    with open(path, encoding="utf-8") as f:
+        s = json.load(f)
+    problems, missing = [], []
+    su = s.get("수능", {})
+    note = s.get("읽기상태", {}) or {}
+    print(f"### 확인표 — {s.get('학생', {}).get('표시이름') or '(이름 없음)'}")
+    print(f"시험: {su.get('시험') or '미입력'}\n")
+    print("| 영역 | 표준점수 | 백분위 | 등급 | 읽기 상태 |\n|---|---|---|---|---|")
+    for a in SCORED + GRADE_ONLY:
+        d = su.get(a) or {}
+        cells = []
+        for key in ("표준점수", "백분위", "등급"):
+            if a in GRADE_ONLY and key != "등급":
+                cells.append("–")
+                continue
+            c = check_value(a, key, d.get(key), problems)
+            if c == "미입력" and a != "제2외국어/한문":
+                missing.append(f"{a} {key}")
+            cells.append(c)
+        print(f"| {a} | {' | '.join(cells)} | {note.get(a) or '선명'} |")
+    hb = s.get("학생부", {}) or {}
+    print("\n| 학생부 교과(5등급제) | 값 | 읽기 상태 |\n|---|---|---|")
+    for key in ("전교과_평균등급", "국영수사과_평균등급"):
+        v = hb.get(key)
+        if v is None:
+            missing.append(key)
+        elif not isinstance(v, (int, float)) or not 1 <= v <= 5:
+            problems.append(f"{key} 값 {v!r} 이(가) 범위(1~5) 밖")
+        print(f"| {key} | {'미입력' if v is None else v} | {note.get(key) or '선명'} |")
+    print(f"| 평균 계산방법 | {hb.get('계산방법') or '미입력'} | |")
+    subj = [x for x in hb.get("과목별") or [] if x.get("등급") is not None]
+    for x in subj:
+        if not 1 <= x["등급"] <= 5:
+            problems.append(f"과목 {x.get('과목')} 등급 {x['등급']} 이(가) 범위(1~5) 밖")
+    print(f"| 과목별 성적 | {len(subj)}과목 입력 | |")
+    if problems:
+        print("\n**값 오류(확인 필요)**")
+        for p in problems:
+            print(f"- {p}")
+    if missing:
+        print("\n**빠진 항목**: " + ", ".join(missing))
+    flagged = [k for k, v in note.items() if v]
+    if flagged:
+        print("\n**읽기 상태가 불확실한 항목**: " + ", ".join(flagged) + " — 사용자 확인 전에는 판정에 쓰지 않는다.")
+    print(f"\n확인 상태: {'사용자 확인 완료' if s.get('확인완료') else '사용자 확인 전 — 판정 금지'}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        print(__doc__)
+        sys.exit(2)
+    sys.exit(main(sys.argv[1]))

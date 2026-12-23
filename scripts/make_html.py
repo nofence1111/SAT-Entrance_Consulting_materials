@@ -1,0 +1,259 @@
+"""상담 결과를 한 장의 HTML 화면으로 만든다. (입력 = 학생 성적, 결과 = 대학·전형 표)
+
+두 가지로 쓴다.
+  1) 조건으로 찾아 만들기 (query.py 와 같은 조건)
+     python3 scripts/make_html.py --student students/홍길동.json --univ 서강대학교 --period 수시 --unit 경영
+  2) 골라 둔 목록으로 만들기 (판정·메모 포함)
+     python3 scripts/make_html.py --student students/홍길동.json --list students/홍길동_목록.json
+
+목록 파일 형식:
+  {"제목": "…", "항목": [{"대학명": "…", "캠퍼스": "본교", "모집시기": "수시", "정원구분": "정원내", "전형명": "…", "모집단위": "…",
+                          "최저판정": "충족|미충족|확인 필요", "판정근거": "국2+수2+영2=6", "메모": "…"}]}
+
+모든 값은 data/2028 의 CSV(자료집 4-1·4-2·4-4 변환본)에서 그대로 가져온다. 추정값은 만들지 않는다.
+'최저판정'은 상담 중 사람이(또는 대화에서) 세부내용 문장을 읽고 정한 값만 표시하며, 이 도구가 스스로 판정하지 않는다.
+결과 파일 기본 위치: output/상담결과.html (output/ 과 students/ 는 저장소에 올라가지 않는다)
+"""
+import argparse
+import csv
+import html
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import query  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data" / "2028"
+MAX_ROWS = 400
+
+
+def norm(s):
+    return re.sub(r"[\s·･∙ㆍ.]", "", s)
+
+
+def load_side(name):
+    """수능최저·수능반영 표를 (대학,캠퍼스,시기,정원,전형명) 으로 묶는다."""
+    idx = defaultdict(list)
+    path = DATA / name
+    if not path.exists():
+        return idx
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            r["_units"] = norm(r["모집단위목록"])
+            idx[(r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))].append(r)
+    return idx
+
+
+def side_rows(idx, r):
+    """이 모집단위가 들어 있는 행들. 모집단위 이름이 목록 안에서 구분자(: , /)로 둘러싸여 있어야 한다."""
+    key = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))
+    pat = re.compile(r"(^|[:,/])" + re.escape(norm(r["모집단위"])) + r"($|[,/])")
+    return [x for x in idx.get(key, []) if pat.search(x["_units"])]
+
+
+def e(s):
+    return html.escape(str(s if s is not None else ""))
+
+
+def tag(kind, text):
+    return f'<span class="tag {kind}">{e(text)}</span>'
+
+
+def student_block(s):
+    if not s:
+        return '<p class="muted">학생 자료가 연결되지 않았습니다. 성적표·학생부를 첨부하면 이 칸에 표시됩니다.</p>'
+    su, hb = s.get("수능", {}), s.get("학생부", {}) or {}
+    note = {k: v for k, v in (s.get("읽기상태") or {}).items() if v and not k.startswith("_")}
+
+    def v(area, key):
+        x = (su.get(area) or {}).get(key)
+        return "–" if x is None else e(x)
+
+    areas = ["국어", "수학", "영어", "한국사", "통합사회", "통합과학", "제2외국어/한문"]
+    grade_only = {"영어", "한국사", "제2외국어/한문"}
+    head = "".join(f"<th>{e(a)}</th>" for a in areas)
+    rows = ""
+    for key in ("표준점수", "백분위", "등급"):
+        rows += f"<tr><th>{key}</th>" + "".join(
+            "<td class='na'>–</td>" if (a in grade_only and key != "등급") else f"<td>{v(a, key)}</td>" for a in areas) + "</tr>"
+    name = (s.get("학생") or {}).get("표시이름") or "(이름 없음)"
+    ok = s.get("확인완료")
+    out = f'<div class="who"><b>{e(name)}</b> · {e(su.get("시험") or "시험 미입력")} · '
+    out += (tag("ok", "확인 완료") if ok else tag("warn", "확인 전 — 판정에 쓰지 않음")) + "</div>"
+    out += f'<table class="score"><thead><tr><th></th>{head}</tr></thead><tbody>{rows}</tbody></table>'
+    g1, g2 = hb.get("전교과_평균등급"), hb.get("국영수사과_평균등급")
+    out += f'<p class="line">학생부 교과(5등급제): 전 교과 평균 <b>{e(g1) if g1 is not None else "–"}</b> · 국·영·수·사·과 평균 <b>{e(g2) if g2 is not None else "–"}</b>'
+    if hb.get("계산방법"):
+        out += f' <span class="muted">({e(hb["계산방법"])})</span>'
+    out += "</p>"
+    if note:
+        out += '<p class="line">' + tag("warn", "읽기 불확실") + " " + " · ".join(f"{e(k)}: {e(t)}" for k, t in note.items()) + "</p>"
+    return out
+
+
+def build_rows(rows, picks, mins, sns):
+    out = []
+    for i, r in enumerate(rows):
+        p = picks[i] if picks else {}
+        m, s = side_rows(mins, r), side_rows(sns, r)
+        cnt = query.count_text(r) + ("" if "전형 총" in query.count_text(r) else "명")
+        # 수능최저
+        if m:
+            mtxt = "<br>".join(e(x["세부내용"] or "(원문 빈칸)") + (f' <span class="muted">[{e(x["비고"])}]</span>' if x["비고"] else "") for x in m)
+            msrc = ", ".join(dict.fromkeys(f"4-2 {x['원문쪽']}쪽" for x in m))
+        else:
+            mtxt = tag("none", "자료집 표에 없음") + ' <span class="muted">모집요강 확인</span>'
+            msrc = ""
+        judge = p.get("최저판정")
+        jtxt = ""
+        if judge:
+            kind = {"충족": "ok", "미충족": "bad"}.get(judge, "warn")
+            jtxt = tag(kind, ("확정 " if kind != "warn" else "") + judge) + (f'<div class="muted">{e(p.get("판정근거", ""))}</div>' if p.get("판정근거") else "")
+        elif m:
+            jtxt = '<span class="muted">미판정</span>'
+        # 수능 반영(정시)
+        if s:
+            parts = []
+            for x in s:
+                ratio = " · ".join(f"{lab} {x[col]}" for lab, col in (("국", "국어_비율"), ("수", "수학_비율"), ("영", "영어_비율"), ("탐", "탐구_비율"),
+                                                                    ("제2외", "제2외국어한문_비율"), ("한", "한국사_비율")) if x[col])
+                parts.append(f'<b>{e(x["활용지표"])}</b> · {e(ratio)}' + (f'<details><summary>세부내용</summary>{e(x["세부내용"])}</details>' if x["세부내용"] else ""))
+            stxt = "<br>".join(parts)
+            ssrc = ", ".join(dict.fromkeys(f"4-4 {x['원문쪽']}쪽" for x in s))
+        else:
+            stxt, ssrc = ('<span class="muted">–</span>' if not r["모집시기"].startswith("정시") else tag("none", "자료집 표에 없음")), ""
+        src = ", ".join(x for x in (f"4-1 {r['원문쪽']}쪽", msrc, ssrc) if x)
+        uni = e(r["대학명"]) + ("" if r["캠퍼스"] == "본교" else f' <span class="muted">{e(r["캠퍼스"])}</span>')
+        adm = e(r["전형명"]) + ("" if r["정원구분"] == "정원내" else ' <span class="muted">(정원외)</span>')
+        memo = f'<div class="memo">{e(p["메모"])}</div>' if p.get("메모") else ""
+        out.append(f'<tr><td><b>{uni}</b><div class="muted">{e(r["지역"])}</div></td><td>{e(r["모집단위"])}{memo}</td>'
+                   f'<td><span class="tag t">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div></td>'
+                   f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="src">{e(src)}</td></tr>')
+    return "\n".join(out)
+
+
+CSS = """
+:root{--ink:#1b2330;--sub:#5b6676;--line:#dfe3e8;--bg:#f4f5f7;--ok:#1d5fd1;--okbg:#e8f0fd;--ref:#b85c00;--refbg:#fff1df;--none:#6b7480;--nonebg:#eef0f3;--bad:#b3261e;--badbg:#fdecea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+.wrap{max-width:1500px;margin:0 auto;padding:20px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--sub);font-size:12.5px;margin-bottom:16px}
+section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:14px}
+h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+h2 .n{display:inline-flex;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-size:12px;align-items:center;justify-content:center}
+.who{margin-bottom:8px}.line{margin:8px 0 0}.muted{color:var(--sub);font-size:12px}
+table{border-collapse:collapse;width:100%}
+table.score{max-width:760px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
+table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#aab1bc}
+.tablewrap{overflow-x:auto}
+table.list{min-width:1100px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
+table.list td{border-bottom:1px solid #eef0f3;padding:8px;vertical-align:top}table.list td:first-child{white-space:nowrap}
+td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
+.tag{display:inline-block;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.ref{background:var(--refbg);color:var(--ref)}.tag.none{background:var(--nonebg);color:var(--none)}
+.tag.bad,.tag.warn{background:var(--badbg);color:var(--bad)}.tag.t{background:#eef0f3;color:#3b4554}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.bar input{flex:1;min-width:220px;max-width:420px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit}
+.bar button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+.warnbox{background:var(--badbg);color:var(--bad);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-weight:600}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--sub)}
+.memo{margin-top:4px;font-size:12.5px;color:var(--ref)}details{font-size:12.5px;color:var(--sub)}summary{cursor:pointer}
+.fine{font-size:12px;color:var(--sub);line-height:1.7}
+@media print{body{background:#fff;font-size:10.5pt}.bar,.noprint{display:none}section{border:0;padding:0;break-inside:auto}table.list{min-width:0}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}}
+"""
+
+JS = """
+var q=document.getElementById('q'),rows=[].slice.call(document.querySelectorAll('#list tbody tr')),c=document.getElementById('cnt');
+function f(){var t=q.value.trim().split(/\\s+/).filter(Boolean),n=0;rows.forEach(function(r){var s=r.textContent,ok=t.every(function(x){return s.indexOf(x)>=0});r.style.display=ok?'':'none';if(ok)n++});c.textContent=n}
+q.addEventListener('input',f);
+"""
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--student", help="학생 입력 파일(students/*.json)")
+    p.add_argument("--list", dest="list_", help="골라 둔 목록 파일(JSON)")
+    p.add_argument("--title", default="")
+    p.add_argument("--out", default=str(ROOT / "output" / "상담결과.html"))
+    for name in ("univ", "unit", "adm", "period", "region"):
+        p.add_argument("--" + name, nargs="*", default=[])
+    p.add_argument("--type", dest="type_", nargs="*", default=[])
+    p.add_argument("--quota", default="정원내", choices=["정원내", "정원외", "전체"])
+    a = p.parse_args(argv)
+
+    student = json.load(open(a.student, encoding="utf-8")) if a.student else None
+    db = query.load()
+    picks, title, missing = None, a.title, []
+    if a.list_:
+        spec = json.load(open(a.list_, encoding="utf-8"))
+        title = title or spec.get("제목", "")
+        index = {(r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]), norm(r["모집단위"])): r for r in db}
+        rows, picks = [], []
+        for it in spec["항목"]:
+            r = index.get((it["대학명"], it.get("캠퍼스", "본교"), it["모집시기"], it.get("정원구분", "정원내"), norm(it["전형명"]), norm(it["모집단위"])))
+            if r is None:
+                missing.append(it)
+            else:
+                rows.append(r)
+                picks.append(it)
+    else:
+        rows = query.search(db, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, False)
+    if missing:
+        print("모집인원 자료(4-1)에서 찾지 못한 항목이 있어 중단합니다. 대학명·전형명·모집단위 표기를 query.py 결과와 똑같이 적어야 합니다:")
+        for it in missing:
+            print("  -", json.dumps(it, ensure_ascii=False))
+        return 1
+    total = len(rows)
+    cut = total > MAX_ROWS
+    rows = rows[:MAX_ROWS]
+    if picks:
+        picks = picks[:MAX_ROWS]
+
+    warn = ""
+    if a.list_:
+        c = Counter(r["모집시기"] for r in rows)
+        msgs = []
+        if c["수시"] > 6:
+            msgs.append(f"수시 {c['수시']}건 — 수시모집 지원은 최대 6회입니다.")
+        msgs += [f"{g} {c[g]}건 — 정시모집은 군별 1회만 지원할 수 있습니다." for g in ("정시(가)", "정시(나)", "정시(다)") if c[g] > 1]
+        summary = f"수시 {c['수시']}/6 · 가군 {c['정시(가)']}/1 · 나군 {c['정시(나)']}/1 · 다군 {c['정시(다)']}/1"
+        warn = f'<p class="line">{e(summary)}</p>' + "".join(f'<div class="warnbox">{e(m)}</div>' for m in msgs)
+
+    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"))
+    today = date.today()
+    doc = f"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2028 대입 상담 결과</title><style>{CSS}</style></head><body><div class="wrap">
+<h1>2028학년도 대입 상담 결과{(' — ' + e(title)) if title else ''}</h1>
+<div class="sub">작성일 {today.year}. {today.month}. {today.day}. · 자료: 대교협 「2028학년도 대학입학전형시행계획 주요사항」 4-1·4-2·4-4 (자료 기준일 2026. 10. 20.)</div>
+<section><h2><span class="n">1</span>입력 — 학생 성적</h2>{student_block(student)}</section>
+<section><h2><span class="n">2</span>결과 — 대학·전형</h2>
+{warn}
+<div class="bar"><input id="q" type="search" placeholder="표 안에서 찾기 (예: 경영 서울)" aria-label="표 안에서 찾기">
+<span class="muted"><b id="cnt">{len(rows)}</b>건 표시{f' (전체 {total:,}건 중 앞 {MAX_ROWS}건 — 조건을 좁히세요)' if cut else ''}</span>
+<button type="button" onclick="window.print()">인쇄 / PDF 저장</button></div>
+<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>근거(인쇄 쪽)</th></tr></thead>
+<tbody>
+{body}
+</tbody></table></div></section>
+<section><h2><span class="n">3</span>표시 기준과 유의 사항</h2>
+<div class="legend"><span>{tag('ok', '확정')} 공식 자료의 값으로 계산·확인</span><span>{tag('ref', '참고')} 전년도 입결 등에 기반한 추정</span><span>{tag('none', '자료집 표에 없음')} 추정하지 않음 — 모집요강 확인</span></div>
+<p class="fine">· 모집인원·수능 최저학력기준·수능 반영방법은 자료집 원문에서 옮긴 값입니다. 세부내용의 띄어쓰기는 원문과 다를 수 있습니다.<br>
+· 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
+· '자료집 표에 없음'은 최저학력기준이 없다는 뜻이 아닙니다. 해당 대학 모집요강으로 확인해야 합니다.<br>
+· 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
+· 대학의 학과 개편·정원 조정 등으로 내용이 바뀔 수 있으므로 원서접수 전 반드시 해당 대학의 모집요강을 확인해야 합니다.</p></section>
+</div><script>{JS}</script></body></html>"""
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(doc, encoding="utf-8")
+    print(f"HTML 저장: {out}  ({len(rows)}행{', 일부만 표시' if cut else ''})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

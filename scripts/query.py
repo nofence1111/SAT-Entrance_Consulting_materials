@@ -8,6 +8,7 @@
   python3 scripts/query.py --unit 컴퓨터 --region 서울 경기 --type 학생부위주(교과) --csv out.csv
   python3 scripts/query.py --univ 연세 --group          # 전형 단위로 묶어 보기
   python3 scripts/query.py --min --univ 고려대학교 --unit 경영   # 수능 최저학력기준(자료집 4-2)
+  python3 scripts/query.py --suneung --univ 연세대학교 --period 정시   # 수능 반영방법(자료집 4-4)
 
 검색어는 부분 일치다. --univ 는 여러 개를 주면 하나라도 맞는 대학, --unit/--adm 은 모두 포함하는 행을 찾는다.
 """
@@ -99,6 +100,36 @@ def show_minimum(a):
     return 0
 
 
+SN_DB = ROOT / "data" / "2028" / "수능반영.csv"
+SN_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-4)」 대학수학능력시험 반영방법, 자료 기준일 2026. 10. 20."
+
+
+def show_suneung(a):
+    with open(SN_DB, encoding="utf-8-sig", newline="") as f:
+        rows = [dict(r, 모집단위=r["모집단위목록"], 모집인원="", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+    print(f"출처: {SN_SOURCE}")
+    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
+    print("※ 비율의 괄호는 '선택 반영', 괄호 없음은 '필수 반영'(원문 일러두기). 비율만으로 환산점수를 계산할 수 없다: 대학별 환산식·영어 등급 점수는 세부내용과 모집요강을 확인한다.\n")
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            keep = [k for k in rows[0] if k not in ("모집단위", "모집인원", "전형합계(원문)")] if rows else ["대학명"]
+            w = csv.DictWriter(f, fieldnames=keep, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+    show = rows if a.limit == 0 else rows[: a.limit]
+    cut = lambda t, n: t if len(t) <= n else t[:n] + "…"
+    print(md_table(["대학", "시기", "전형명", "모집단위", "4-1 인원 합", "활용지표", "국어", "수학", "영어", "탐구", "제2외/한문", "한국사", "영역 수", "탐구 과목", "세부내용", "비고", "쪽"],
+                   [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["모집시기"],
+                     r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), cut(r["모집단위목록"], 70 if a.limit else 10000),
+                     r["4-1 모집인원 합"], r["활용지표"], r["국어_비율"], r["수학_비율"], r["영어_비율"], r["탐구_비율"],
+                     r["제2외국어한문_비율"], r["한국사_비율"], r["반영영역수"], r["탐구_과목"], r["세부내용"], r["비고"], r["원문쪽"]] for r in show]))
+    if len(rows) > len(show):
+        print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
 def md_table(head, lines):
     out = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
     out += ["| " + " | ".join(str(c).replace("|", "/") for c in l) + " |" for l in lines]
@@ -116,6 +147,7 @@ def main(argv=None):
     p.add_argument("--quota", default="정원내", choices=["정원내", "정원외", "전체"])
     p.add_argument("--include-zero", action="store_true", help="모집인원 0명(수시 미충원 이월 등)도 포함")
     p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
+    p.add_argument("--suneung", action="store_true", help="모집인원 대신 수능 반영방법(자료집 4-4: 활용지표·영역별 비율)을 조회")
     p.add_argument("--min", dest="minimum", action="store_true", help="모집인원 대신 수능 최저학력기준(자료집 4-2)을 조회")
     p.add_argument("--limit", type=int, default=60, help="화면 출력 행 수(기본 60, 0=전부)")
     p.add_argument("--csv", help="결과 전체를 CSV로 저장할 경로")
@@ -123,6 +155,8 @@ def main(argv=None):
 
     if a.minimum:
         return show_minimum(a)
+    if a.suneung:
+        return show_suneung(a)
     rows = search(load(), a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, a.include_zero)
     total = sum(int(r["모집인원"]) for r in rows)
     print(f"출처: {SOURCE}")
