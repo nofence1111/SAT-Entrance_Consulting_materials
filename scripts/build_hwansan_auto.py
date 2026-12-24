@@ -5,10 +5,10 @@
 
 - 대상: 글자가 있는 PDF. 머리줄이 1~9등급(또는 1~9)인 표 가운데, 표 앞 문맥·행 라벨에 '영어' 또는 '한국사'가 나오는 것.
   (학생부 석차등급 9등급 환산표도 문맥에 두 낱말이 있으면 섞여 들어온다. `학생부문맥` 열로 표시한다.)
-- 읽는 방법 두 가지를 모두 쓴다.
-  ① 표 칸: pdfplumber 로 칸 단위로 읽는다. 가로로 합쳐진 칸(None)은 왼쪽 값으로 채우고 `합쳐진칸`에 표시한다.
-  ② 글자 줄: 선이 없는 표는 머리줄 아래 줄에서 값을 읽는다. 값이 정확히 9개인 줄만 등급에 배정하고,
-     9개가 아닌 줄은 등급 칸을 비운 채 `원문줄`만 싣는다(합쳐진 칸일 수 있어 배정하지 않음).
+- 머리줄 아래 글자 줄에서 값을 읽는다. 값이 정확히 9개인 줄만 등급에 배정한다.
+  9개가 아닌 줄은 합쳐진 칸일 수 있어 등급 칸을 비운 채 `원문줄`만 싣는다(배정하지 않음).
+  pdfplumber 로 읽은 표 칸 9개와 같으면 `읽은방법`에 '글자 줄·표 칸 모두 일치'로 적는다.
+- `영역추정`은 행 라벨·머리줄, 없으면 머리줄 바로 위 한 줄에 '영어'·'한국사' 중 하나만 있을 때만 적는다. 비어 있으면 문맥을 읽고 판단한다.
 - 값은 원문 표기 그대로다. 풀이·계산하지 않는다. 전형시행계획 기준이므로 모집요강이 나오면 다시 대조해야 한다.
 - 스캔본·hwp·hwpx 와, 이 방법으로 표를 찾지 못한 대학은 수능환산표_기계추출_검증.json 의 목록에 남긴다.
 
@@ -38,14 +38,14 @@ def cellnorm(c):
     return (c or "").replace("\n", "").replace(" ", "").replace("−", "-").replace("–", "-")
 
 
-def area(label, ctx):
-    """행 라벨 → 가까운 문맥 줄 순서로 '영어'/'한국사' 가운데 하나만 나오는 첫 곳을 따른다."""
-    for where, text in [("행 라벨", label)] + [("문맥", c) for c in reversed(ctx)]:
+def area(label, above):
+    """행 라벨, 없으면 머리줄 바로 위 한 줄에 '영어'/'한국사' 가운데 하나만 나올 때만 적는다. 그 밖에는 비워 둔다(문맥을 읽고 판단)."""
+    for where, text in (("행 라벨", label), ("머리줄 바로 위 줄", above)):
         e, h = "영어" in text, "한국사" in text
         if e != h:
             return ("영어" if e else "한국사"), where
         if e and h:
-            return "영어·한국사 함께 나옴(확인 필요)", where
+            return "", ""
     return "", ""
 
 
@@ -64,64 +64,49 @@ def parse(f):
             if not heads:
                 continue
             page_ctx = lambda i: [x.strip()[:160] for x in lines[max(0, i - 14):i] if x.strip()][-6:]
-            got = []                                   # 이 쪽에서 표 칸으로 읽은 값 묶음
-            # ① 표 칸
+            # 표 칸(pdfplumber): 등급 칸 9개가 모두 채워진 행만 '대조용'으로 모은다.
+            # 빈 칸(None)을 옆 값으로 채우지 않는다 — 표 선을 잘못 읽어 마지막 칸이 빠지는 경우가 있어 틀린 값이 된다.
+            cellrows = []
             for t in pdf.pages[pi - 1].extract_tables():
-                cols, label_carry = None, ""
+                cols = None
                 for r in t:
                     cells = [cellnorm(c) for c in r]
                     stripped = [c.replace("등급", "") for c in cells]
                     pos = [k for k, c in enumerate(stripped) if c in G9]
                     if [stripped[k] for k in pos] == G9:
-                        cols, label_carry = pos, ""
+                        cols = pos
                         continue
-                    if cols is None or len(r) <= cols[-1]:
-                        continue
-                    raw = [r[k] for k in cols]
-                    if all(c is None or not cellnorm(c) for c in raw):
-                        continue
-                    vals, last, merged = [], "", False
-                    for c in raw:
-                        if c is None or not cellnorm(c):
-                            merged = True
-                        else:
-                            last = cellnorm(c)
-                        vals.append(last)
-                    label = " ".join(cellnorm(c) for k, c in enumerate(r) if k < cols[0] and c)
-                    label_carry = label or label_carry
-                    got.append((vals, label or label_carry, merged))
-            # 표 칸으로 읽은 행의 문맥: 값이 같은 글자 줄을 찾아 그 위의 줄을 쓴다
-            used = set()
-            for vals, label, merged in got:
-                sq = [v for k, v in enumerate(vals) if k == 0 or v != vals[k - 1]]
-                at = next((j for j, l in enumerate(lines) if j not in used and [x.replace("−", "-").replace("–", "-") for x in NUM.findall(l)][-len(sq):] == sq
-                           and len(NUM.findall(l)) >= len(sq)), None)
-                if at is not None:
-                    used.add(at)
-                hd = max([h for h in heads if at is None or h <= at], default=heads[0])
-                ctx = page_ctx(hd)
-                rows.append(dict(base, PDF쪽=pi, 행라벨=label, 값=vals, 읽은방법="표 칸" + ("" if at is not None else "(같은 값의 글자 줄을 찾지 못함)"), 합쳐진칸="있음(왼쪽 값으로 채움)" if merged else "",
-                                 문맥=ctx, 머리줄=lines[hd].strip()[:160], 원문줄=lines[at].strip()[:200] if at is not None else ""))
-            # ② 글자 줄 (표 칸으로 읽히지 않은 것)
+                    if cols is not None and len(r) > cols[-1] and all(cells[k] for k in cols):
+                        cellrows.append([cells[k] for k in cols])
+            # 글자 줄: 머리줄 아래의 값 줄
             for i in heads:
-                for j in range(i + 1, min(i + 14, len(lines))):
-                    if HEAD9.search(lines[j]):
+                seen = False
+                for j in range(i + 1, min(i + 13, len(lines))):
+                    line = lines[j]
+                    if HEAD9.search(line):
                         break
-                    if j in used:
-                        continue
-                    toks = [x.replace("−", "-").replace("–", "-") for x in NUM.findall(lines[j])]
+                    toks = [x.replace("−", "-").replace("–", "-") for x in NUM.findall(line)]
+                    label = re.sub(r"\s+", " ", NUM.sub("", line)).strip(" ·:|")
                     if len(toks) < 2:
+                        if seen and line.strip():
+                            break                       # 표가 끝나고 글이 시작됨
                         continue
-                    label = NUM.sub("", lines[j]).strip(" ·:|")
-                    label = re.sub(r"\s+", " ", label)
-                    rows.append(dict(base, PDF쪽=pi, 행라벨=label, 값=toks if len(toks) == 9 else [""] * 9, 읽은방법="글자 줄" if len(toks) == 9 else "글자 줄(값이 9개가 아니어서 등급에 배정하지 않음)",
-                                     합쳐진칸="", 문맥=page_ctx(i), 머리줄=lines[i].strip()[:160], 원문줄=lines[j].strip()[:200]))
+                    if len(label) > 24 or toks == G9 or "호" in label:
+                        if seen:
+                            break
+                        continue
+                    seen = True
+                    ok = len(toks) == 9
+                    how = "글자 줄" if ok else "글자 줄(값이 9개가 아님: 합쳐진 칸일 수 있어 등급에 배정하지 않음)"
+                    if ok and toks in cellrows:
+                        how = "글자 줄·표 칸 모두 일치"
+                    rows.append(dict(base, PDF쪽=pi, 행라벨=label, 값=toks if ok else [""] * 9, 읽은방법=how, 문맥=page_ctx(i), 머리줄=lines[i].strip()[:160], 원문줄=line.strip()[:200]))
     out = []
     for r in rows:
-        a, where = area(r["행라벨"], r["문맥"] + [r["머리줄"]])
-        if not a:
+        blob = " ".join(r["문맥"] + [r["머리줄"], r["행라벨"]])
+        if "영어" not in blob and "한국사" not in blob:
             continue
-        r["영역추정"], r["영역근거"] = a, where
+        r["영역추정"], r["영역근거"] = area(r["행라벨"] + " " + r["머리줄"], r["문맥"][-1] if r["문맥"] else "")
         r["학생부문맥"] = "있음" if NAESIN.search(" ".join(r["문맥"] + [r["행라벨"]])) else ""
         out.append(r)
     return f.name, n, chars, out
@@ -132,13 +117,13 @@ def main():
     pdfs = [f for f in files if f.suffix == ".pdf"]
     with ProcessPoolExecutor() as ex:
         res = list(ex.map(parse, pdfs))
-    cols = ["대학명", "지역", "캠퍼스", "PDF쪽", "영역추정", "영역근거", "행라벨", *[f"{i}등급" for i in range(1, 10)], "읽은방법", "합쳐진칸", "학생부문맥", "표 앞 문맥(원문)", "머리줄(원문)", "원문줄", "근거자료"]
+    cols = ["대학명", "지역", "캠퍼스", "PDF쪽", "영역추정", "영역근거", "행라벨", *[f"{i}등급" for i in range(1, 10)], "읽은방법", "학생부문맥", "표 앞 문맥(원문)", "머리줄(원문)", "원문줄", "근거자료"]
     rows = [r for _, _, _, rs in res for r in rs]
     with open(OUT / "수능환산표_기계추출.csv", "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(cols)
         for r in rows:
-            w.writerow([r["대학명"], r["지역"], r["캠퍼스"], r["PDF쪽"], r["영역추정"], r["영역근거"], r["행라벨"], *r["값"], r["읽은방법"], r["합쳐진칸"], r["학생부문맥"],
+            w.writerow([r["대학명"], r["지역"], r["캠퍼스"], r["PDF쪽"], r["영역추정"], r["영역근거"], r["행라벨"], *r["값"], r["읽은방법"], r["학생부문맥"],
                         " / ".join(r["문맥"]), r["머리줄"], r["원문줄"], r["근거자료"]])
     scan = [name for name, n, chars, _ in res if chars / n < 300]
     none = [name for name, n, chars, rs in res if not rs and name not in scan]
@@ -146,8 +131,8 @@ def main():
         "기준": "대학별 2028학년도 대학입학전형시행계획(1차수). 모집요강 발표 후 재대조 필요",
         "파일 수": {"PDF": len(pdfs), "hwp": sum(f.suffix == ".hwp" for f in files), "hwpx": sum(f.suffix == ".hwpx" for f in files)},
         "행수": len(rows), "표가 뽑힌 파일 수": sum(1 for _, _, _, rs in res if rs),
-        "읽은방법": dict(Counter(r["읽은방법"] for r in rows)), "영역추정": dict(Counter(r["영역추정"] for r in rows)),
-        "합쳐진 칸이 있는 행": sum(1 for r in rows if r["합쳐진칸"]), "학생부 문맥이 있는 행": sum(1 for r in rows if r["학생부문맥"]),
+        "읽은방법": dict(Counter(r["읽은방법"] for r in rows)), "영역추정": dict(Counter(r["영역추정"] or "(비움: 문맥 참조)" for r in rows)),
+        "학생부 문맥이 있는 행": sum(1 for r in rows if r["학생부문맥"]),
         "처리하지 못한 파일": {"스캔본(글자 없음)": scan, "hwp·hwpx": [f.name for f in files if f.suffix != ".pdf"], "글자 PDF인데 해당 표를 찾지 못함": none},
     }
     (OUT / "수능환산표_기계추출_검증.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
