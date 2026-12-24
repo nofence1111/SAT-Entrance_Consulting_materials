@@ -95,7 +95,7 @@ def parse(f):
                         if seen:
                             break
                         continue                        # 번호·기호로 시작하는 줄은 표 행이 아니라 글
-                    if len(label) > 24 or toks == G9 or "호" in label:
+                    if len(label) > 24 or toks == G9 or "호" in label or re.search(r"학년도|이상|미만|~|시행계획|표준편차|원점수", line):
                         if seen:
                             break
                         continue
@@ -104,10 +104,11 @@ def parse(f):
                     how = "글자 줄" if ok else "글자 줄(값이 9개가 아님: 합쳐진 칸일 수 있어 등급에 배정하지 않음)"
                     if ok and toks in cellrows:
                         how = "글자 줄·표 칸 모두 일치"
-                    rows.append(dict(base, PDF쪽=pi, 행라벨=label, 값=toks if ok else [""] * 9, 읽은방법=how, 문맥=page_ctx(i), 머리줄=lines[i].strip()[:160], 원문줄=line.strip()[:200]))
+                    below = " ".join(x.strip() for x in lines[i:i + 13])     # 행 라벨('영어' 등)이 표 중간 줄에 따로 있는 경우를 위해
+                    rows.append(dict(base, PDF쪽=pi, 행라벨=label, 값=toks if ok else [""] * 9, 읽은방법=how, 문맥=page_ctx(i), 머리줄=lines[i].strip()[:160], 원문줄=line.strip()[:200], 아래=below))
     out = []
     for r in rows:
-        blob = " ".join(r["문맥"] + [r["머리줄"], r["행라벨"]])
+        blob = " ".join(r["문맥"] + [r["머리줄"], r["행라벨"], r["아래"]])
         if "영어" not in blob and "한국사" not in blob:
             continue
         r["영역추정"], r["영역근거"] = area(r["행라벨"] + " " + r["머리줄"], r["문맥"][-1] if r["문맥"] else "")
