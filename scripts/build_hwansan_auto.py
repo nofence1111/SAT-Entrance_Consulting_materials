@@ -88,9 +88,13 @@ def parse(f):
                     toks = [x.replace("−", "-").replace("–", "-") for x in NUM.findall(line)]
                     label = re.sub(r"\s+", " ", NUM.sub("", line)).strip(" ·:|")
                     if len(toks) < 2:
-                        if seen and line.strip():
-                            break                       # 표가 끝나고 글이 시작됨
+                        if seen and len(line.strip()) > 30:
+                            break                       # 표가 끝나고 글이 시작됨(짧은 줄은 '영어' 같은 행 라벨일 수 있어 넘어감)
                         continue
+                    if re.match(r"\s*(\d+[).]|[①-⑳⦁※▪-])", line):
+                        if seen:
+                            break
+                        continue                        # 번호·기호로 시작하는 줄은 표 행이 아니라 글
                     if len(label) > 24 or toks == G9 or "호" in label:
                         if seen:
                             break
