@@ -8,6 +8,10 @@
 """
 import json
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import naesin  # noqa: E402
 
 SCORED = ["국어", "수학", "통합사회", "통합과학"]          # 표준점수·백분위·등급
 GRADE_ONLY = ["영어", "한국사", "제2외국어/한문"]           # 등급만 (2028학년도 수능 기본계획)
@@ -64,6 +68,14 @@ def main(path):
         if not 1 <= x["등급"] <= 5:
             problems.append(f"과목 {x.get('과목')} 등급 {x['등급']} 이(가) 범위(1~5) 밖")
     print(f"| 과목별 성적 | {len(subj)}과목 입력 | |")
+    if subj:
+        an = naesin.analyze(s)
+        print("\n" + naesin.markdown(an))
+        # 적어 둔 평균등급이 과목별 성적에서 계산한 값과 같은지 대조한다.
+        for key, name in (("전교과_평균등급", "전 교과"), ("국영수사과_평균등급", "국·영·수·사·과")):
+            v, calc = hb.get(key), an["조합별"][name][0]
+            if isinstance(v, (int, float)) and calc is not None and abs(float(calc) - v) > 0.005:
+                problems.append(f"{key} 입력값 {v} ≠ 과목별 성적에서 계산한 값 {calc} (계산방법이 다르면 '계산방법'에 적는다)")
     if problems:
         print("\n**값 오류(확인 필요)**")
         for p in problems:

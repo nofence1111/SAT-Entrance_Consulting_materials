@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import query  # noqa: E402
+import naesin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "2028"
@@ -93,6 +94,14 @@ def student_block(s):
     if hb.get("계산방법"):
         out += f' <span class="muted">({e(hb["계산방법"])})</span>'
     out += "</p>"
+    an = naesin.analyze(s)
+    if an["과목수"]:
+        cells = [(k, v) for k, v in an["조합별"].items()] + [(k, v) for k, v in an["교과군별"].items() if v[1]] + list(an["학기별"].items())
+        out += ('<table class="score naesin"><thead><tr><th>교과 분석</th>' + "".join(f"<th>{e(k)}</th>" for k, _ in cells) + "</tr></thead><tbody>"
+                "<tr><th>평균등급</th>" + "".join(f"<td>{e(v[0])}</td>" for _, v in cells) + "</tr>"
+                "<tr><th>과목 수</th>" + "".join(f"<td>{v[1]}</td>" for _, v in cells) + "</tr></tbody></table>"
+                f'<p class="muted">교과 분석: {e(an["계산방법"])} · 반영 {an["과목수"]}과목' + (f' · 제외 {an["제외"]}과목' if an["제외"] else "") +
+                " · 대학별 반영 교과·학년 비율·환산점수가 아니므로 대학별 학생부 반영방법은 따로 확인</p>")
     if note:
         out += '<p class="line">' + tag("warn", "읽기 불확실") + " " + " · ".join(f"{e(k)}: {e(t)}" for k, t in note.items()) + "</p>"
     return out
@@ -154,7 +163,7 @@ h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
 h2 .n{display:inline-flex;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-size:12px;align-items:center;justify-content:center}
 .who{margin-bottom:8px}.line{margin:8px 0 0}.muted{color:var(--sub);font-size:12px}
 table{border-collapse:collapse;width:100%}
-table.score{max-width:760px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
+table.score{max-width:760px}table.score.naesin{max-width:none;margin-top:10px;font-size:13px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
 table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#aab1bc}
 .tablewrap{overflow-x:auto}
 table.list{min-width:1100px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
