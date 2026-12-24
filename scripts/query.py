@@ -136,6 +136,41 @@ def show_ratio(a):
     return 0
 
 
+HB_DB = ROOT / "data" / "2028" / "학생부반영.csv"
+HB_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-3)」 학생부 반영방법, 자료 기준일 2026. 10. 20."
+
+
+def show_hakbu(a):
+    csv.field_size_limit(10 ** 8)
+    with open(HB_DB, encoding="utf-8-sig", newline="") as f:
+        rows = [dict(r, 모집단위=r["모집단위목록"], 정원구분=r["정원구분(4-1 기준)"], **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+    print(f"출처: {HB_SOURCE}")
+    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
+    print("※ 학생부교과를 전형요소로 반영하는 전형만 실려 있다(원문 일러두기). 같은 전형 안에서도 모집단위에 따라 반영교과·반영방법이 다를 수 있다.")
+    print("※ 원문 표에는 정원구분 열이 없어 4-1에서 찾아 붙였다. 띄어쓰기는 원문과 다를 수 있다. 이 글만으로 대학별 환산점수를 계산하지 않는다. 세부 과목은 모집요강을 확인한다.\n")
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k not in ("모집단위", "정원구분", "전형합계(원문)")] if rows else ["대학명"], extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+    show = rows if a.limit == 0 else rows[: a.limit]
+    cut = lambda t, n: t if len(t) <= n else t[:n] + "…"
+    for r in show:
+        print(f"### {r['대학명']}{'' if r['캠퍼스'] == '본교' else '(' + r['캠퍼스'] + ')'} · {r['모집시기']} · {r['전형명']}{'' if r['정원구분'] != '정원외' else ' (정원외)'} · {r['모집인원']}명 · 인쇄 {r['원문쪽']}쪽")
+        print(f"- 모집단위: {cut(r['모집단위목록'], 200 if a.limit else 100000)}")
+        print(f"- 점수산출 활용지표: {r['활용지표']}")
+        print(f"- 반영교과 상세 및 반영방법: {r['상세및반영방법']}")
+        print(f"- 반영과목: {r['반영과목'] if a.full else cut(r['반영과목'], 160) + ('' if len(r['반영과목']) <= 160 else ' (전체는 --full)')}")
+        if r["비고"]:
+            print(f"- 비고: {r['비고']}")
+        print()
+    if len(rows) > len(show):
+        print(f"… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
 SN_DB = ROOT / "data" / "2028" / "수능반영.csv"
 SN_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-4)」 대학수학능력시험 반영방법, 자료 기준일 2026. 10. 20."
 
@@ -248,6 +283,8 @@ def main(argv=None):
     p.add_argument("--include-zero", action="store_true", help="모집인원 0명(수시 미충원 이월 등)도 포함")
     p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
     p.add_argument("--suneung", action="store_true", help="모집인원 대신 수능 반영방법(자료집 4-4: 활용지표·영역별 비율)을 조회")
+    p.add_argument("--hakbu", action="store_true", help="모집인원 대신 학생부 반영방법(자료집 4-3)을 조회")
+    p.add_argument("--full", action="store_true", help="--hakbu에서 반영과목 목록을 줄이지 않고 모두 출력")
     p.add_argument("--ratio", action="store_true", help="모집인원 대신 전형요소 반영비율·선발 단계(자료집 4-2)를 조회")
     p.add_argument("--min", dest="minimum", action="store_true", help="모집인원 대신 수능 최저학력기준(자료집 4-2)을 조회")
     p.add_argument("--result", action="store_true", help="모집인원 대신 전년도(2026학년도) 입시결과(어디가)를 조회 — 참고용")
@@ -257,6 +294,8 @@ def main(argv=None):
 
     if a.ratio:
         return show_ratio(a)
+    if a.hakbu:
+        return show_hakbu(a)
     if a.minimum:
         return show_minimum(a)
     if a.suneung:
