@@ -105,25 +105,30 @@ def main():
     total, used = sum(p[1] for p in pages), sum(p[2] for p in pages)
 
     # ---- 쪽을 넘어간 행 잇기 ----
+    # 조각 = 모집시기·전형유형·모집인원 칸이 모두 빈 행(전형명·모집단위·긴 글의 뒷부분만 있음)
+    TEXT = ("전형명", "모집단위", "반영과목", "상세및반영방법", "활용지표")
+    tight = {"전형명", "모집단위"}             # 공백 없이 읽는 열은 그대로 붙인다
+
+    def glue(a, b, key, full):
+        return a + ("" if (key in tight or full or not a or not b) else " ") + b
+
     rows, joined = [], 0
-    carry = None                                  # 앞쪽 마지막 행이 '머리 없는 조각'이면 다음 쪽 첫 행 앞에 붙인다
+    carry = None                                  # 앞쪽 마지막 행이 조각이면 다음 쪽 첫 행 앞에 붙인다
     for prow, _, _ in pages:
         for i, r in enumerate(prow):
-            headless = not any(r[k] for k in KEYS)
             if carry is not None:
-                for key in ("반영과목", "상세및반영방법", "활용지표"):
-                    if carry[key]:
-                        r[key] = carry[key] + ("" if carry["_full"][key] or not r[key] else " ") + r[key]
+                for key in TEXT:
+                    r[key] = glue(carry[key], r[key], key, carry["_full"][key])
                 for key in ("대학명", "지역", "캠퍼스"):
                     r[key] = r[key] or carry[key]
                 r["원문쪽"] = carry["원문쪽"]
                 carry, joined = None, joined + 1
-                headless = not any(r[k] for k in KEYS)
+            headless = not (r["모집시기"] or r["전형유형"] or r["모집인원"])
             if headless and i == 0 and rows:      # 쪽 맨 위의 조각 → 앞 행에 잇는다
                 prev = rows[-1]
-                for key in ("반영과목", "상세및반영방법", "활용지표"):
+                for key in TEXT:
                     if r[key] and r["_seg"][key] != prev["_seg"][key]:
-                        prev[key] = prev[key] + ("" if prev["_full"][key] or not prev[key] else " ") + r[key]
+                        prev[key] = glue(prev[key], r[key], key, prev["_full"][key])
                         prev["_full"][key] = r["_full"][key]
                 joined += 1
                 continue
@@ -223,10 +228,10 @@ def main():
                            "모집단위": r["모집단위목록"][:80], "4-3 인원": r["모집인원"], "문제": r["대조"]})
         stats[r["대조"]] += 1
         # 괄호 짝: 반영과목은 '전학년[국어{…(…)}]' 꼴이라 쪽을 넘어가며 잘리면 짝이 맞지 않는다
-        s = r["반영과목"]
+        s = r["반영과목"] + r["모집단위"]
         if any(s.count(a) != s.count(b) for a, b in ("[]", "{}", "()")):
             odd.append({"쪽": r["원문쪽"], "대학": r["대학명"], "전형명": r["전형명"], "모집단위": r["모집단위목록"][:40], "끝": s[-30:]})
-            r["비고"] = (r["비고"] + " " if r["비고"] else "") + "반영과목 칸의 괄호 짝이 맞지 않음(원문 표기 또는 쪽 넘김). 원문 확인 필요"
+            r["비고"] = (r["비고"] + " " if r["비고"] else "") + "반영과목 또는 모집단위 칸의 괄호 짝이 맞지 않음(원문 표기 또는 쪽 넘김). 원문 확인 필요"
 
     cols = ["대학명", "지역", "캠퍼스", "모집시기", "정원구분(4-1 기준)", "전형유형", "전형명", "계열", "모집단위목록", "모집인원",
             "활용지표", "상세및반영방법", "반영과목", "4-1대조", "비고", "원문쪽", "PDF쪽"]
@@ -245,7 +250,7 @@ def main():
         "빈칸": {k: sum(1 for r in rows if not r[k]) for k in ("모집인원", "반영과목", "상세및반영방법", "활용지표")},
         "활용지표 상위": dict(Counter(r["활용지표"] for r in rows).most_common(12)),
         "정원구분(4-1 기준)": dict(Counter(r["정원구분"] or "(못 찾음)" for r in rows)),
-        "반영과목 괄호 짝이 맞지 않는 행": len(odd), "괄호 목록": odd[:200],
+        "반영과목·모집단위 괄호 짝이 맞지 않는 행": len(odd), "괄호 목록": odd[:200],
         "4-1대조": dict(stats), "문제목록": issues[:400],
     }
     (OUT / "학생부반영_검증.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
