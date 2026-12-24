@@ -39,6 +39,11 @@ def norm(s):
     return re.sub(r"[\s·･∙ㆍ.]", "", s)
 
 
+def adm_key(s):
+    """전형명 비교용: 자료집 사이에 괄호 표기만 다른 전형명(닫는 괄호 누락 등)이 있어 괄호는 빼고 견준다."""
+    return norm(s).replace("(", "").replace(")", "")
+
+
 def load_side(name):
     """수능최저·수능반영 표를 (대학,캠퍼스,시기,정원,전형명) 으로 묶는다."""
     idx = defaultdict(list)
@@ -48,13 +53,13 @@ def load_side(name):
     with open(path, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
             r["_units"] = norm(r["모집단위목록"])
-            idx[(r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))].append(r)
+            idx[(r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], adm_key(r["전형명"]))].append(r)
     return idx
 
 
 def side_rows(idx, r):
     """이 모집단위가 들어 있는 행들. 모집단위 이름이 목록 안에서 구분자(: , /)로 둘러싸여 있어야 한다."""
-    key = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))
+    key = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], adm_key(r["전형명"]))
     pat = re.compile(r"(^|[:,/])" + re.escape(norm(r["모집단위"])) + r"($|[,/])")
     return [x for x in idx.get(key, []) if pat.search(x["_units"])]
 

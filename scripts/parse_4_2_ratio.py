@@ -116,6 +116,15 @@ def main():
             region_of[k[:2]] = r["지역"]
             canon[(r["대학명"], norm(r["모집단위"]))] = r["모집단위"]
     names, regions = {k[0] for k in region_of}, set(region_of.values())
+    order = list(dict.fromkeys(r["대학명"] for r in rows))
+    before = {u: (order[i - 1] if i else "") for i, u in enumerate(order)}     # 원문에서 바로 앞에 실린 대학
+    strip = lambda t: t.replace("(", "").replace(")", "")
+    loose, raw_adm = defaultdict(set), {}                                       # 괄호 표기만 다른 전형명(닫는 괄호 누락 등)을 찾기 위한 색인
+    with open(OUT / "모집인원.csv", encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            k = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))
+            loose[k[:4] + (strip(k[4]),)].add(k)
+            raw_adm[k] = r["전형명"]
 
     def rejoin(parts, univ):
         """이름 안에 쉼표가 든 모집단위(예: '외식조리학부 외식,조리경영전공')가 쉼표에서 잘린 경우 4-1 표기에 맞춰 다시 잇는다."""
@@ -168,9 +177,16 @@ def main():
         groups = [(g, rejoin(us, r["대학명"])) for g, us in groups]
         units = [u for _, us in groups for u in us]
         res = fits(key, units, cnt)
+        if res is None:
+            alt = loose.get(key[:4] + (strip(key[4]),), set())
+            if len(alt) == 1 and fits(next(iter(alt)), units, cnt) not in (None, "units"):
+                key = next(iter(alt))
+                res = fits(key, units, cnt)
+                r["비고"] = f"전형명의 괄호 표기가 자료마다 다름: 4-2 '{r['전형명']}', 4-1 '{raw_adm[key]}'. 같은 전형으로 보고 대조함."
         if res in (None, "units"):
             good = ("ok", "split", "total") if cnt is not None else ("nocount",)
-            cands = [uc for uc in by_adm.get(key[2:], ()) if fits(uc + key[2:], units, cnt) in good]
+            # 앞 대학의 마지막 행들이 다음 대학 이름 칸 아래 인쇄된 경우만 바로잡는다(바로 앞에 실린 대학으로만).
+            cands = [uc for uc in by_adm.get(key[2:], ()) if uc[0] == before.get(r["대학명"]) and fits(uc + key[2:], units, cnt) in good]
             if len(cands) > 1:
                 r["비고"] = "4-1에서 전형명·모집단위" + ("·인원" if cnt is not None else "") + "이 맞는 대학이 여럿임: " + ", ".join(sorted(u for u, _ in cands)) + "."
             if len(cands) == 1:
