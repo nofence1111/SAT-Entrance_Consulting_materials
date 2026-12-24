@@ -8,9 +8,11 @@
 
 목록 파일 형식:
   {"제목": "…", "항목": [{"대학명": "…", "캠퍼스": "본교", "모집시기": "수시", "정원구분": "정원내", "전형명": "…", "모집단위": "…",
-                          "최저판정": "충족|미충족|확인 필요", "판정근거": "국2+수2+영2=6", "메모": "…"}]}
+                          "최저판정": "충족|미충족|확인 필요", "판정근거": "국2+수2+영2=6", "메모": "…",
+                          "전년도입결": {"학과명": "2026학년도 이름", "전형명": "2026학년도 이름"}}]}   ← 이름이 바뀐 경우에만(선택)
 
 모든 값은 data/2028 의 CSV(자료집 4-1·4-2·4-4 변환본)에서 그대로 가져온다. 추정값은 만들지 않는다.
+'전년도 입결(참고)' 칸은 data/입결 의 어디가 2026학년도 결과에서 이름이 정확히 같은 행이 하나일 때만 붙인다.
 '최저판정'은 상담 중 사람이(또는 대화에서) 세부내용 문장을 읽고 정한 값만 표시하며, 이 도구가 스스로 판정하지 않는다.
 결과 파일 기본 위치: output/상담결과.html (output/ 과 students/ 는 저장소에 올라가지 않는다)
 """
@@ -55,6 +57,69 @@ def side_rows(idx, r):
     key = (r["대학명"], r["캠퍼스"], r["모집시기"], r["정원구분"], norm(r["전형명"]))
     pat = re.compile(r"(^|[:,/])" + re.escape(norm(r["모집단위"])) + r"($|[,/])")
     return [x for x in idx.get(key, []) if pat.search(x["_units"])]
+
+
+def norm_r(s):
+    """입결을 이을 때의 이름 비교: 공백·가운뎃점·붙임표(-) 차이만 무시한다."""
+    return norm(s).replace("-", "")
+
+
+def load_results():
+    """전년도(2026학년도) 입결을 이름으로 묶는다."""
+    cut, js = defaultdict(list), defaultdict(list)
+    if query.RESULT_DB.exists():
+        with open(query.RESULT_DB, encoding="utf-8-sig", newline="") as f:
+            for x in csv.DictReader(f):
+                cut[(x["대학명"], x["캠퍼스"], x["모집시기"], x["정원구분"], norm_r(x["전형명"]), norm_r(x["학과명"]))].append(x)
+    if query.JS_DB.exists():
+        with open(query.JS_DB, encoding="utf-8-sig", newline="") as f:
+            for x in csv.DictReader(f):
+                js[(x["대학명"], x["캠퍼스"], x["모집시기"], norm_r(x["전형명"]), norm_r(x["모집단위"]))].append(x)
+    return cut, js
+
+
+def result_cell(r, results, link=None):
+    """전년도 입결 칸.
+
+    기본: 대학·캠퍼스·시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행이 하나일 때만 값을 보여 준다.
+    link(목록 파일의 "전년도입결": {"학과명": …, "전형명": …}): 이름이 바뀐 경우 상담에서 정한 2026학년도 이름으로 잇고, 그 이름을 화면에 밝힌다.
+    없거나 여럿이면 값을 고르지 않는다.
+    """
+    cut, js = results
+    link = link or {}
+    unit, adm = link.get("학과명") or r["모집단위"], link.get("전형명") or r["전형명"]
+    key = (r["대학명"], link.get("캠퍼스") or r["캠퍼스"], r["모집시기"], norm_r(adm), norm_r(unit))
+    a = cut.get(key[:3] + (r["정원구분"],) + key[3:], [])
+    j = js.get(key, []) if r["모집시기"].startswith("정시") else []
+    named = f'<div class="muted">2026 이름(상담에서 연결): {e(unit)} · {e(adm)}</div>' if link else ""
+    if len(a) > 1 or len(j) > 1:
+        return f'<span class="muted">같은 이름의 행이 {max(len(a), len(j))}개 — 대화에서 확인</span>' + named
+    parts = []
+    if j:
+        x = j[0]
+        if x["환산점수_50%"] or x["환산점수_70%"]:
+            parts.append(f'환산점수 50% <b>{e(x["환산점수_50%"] or "–")}</b> · 70% <b>{e(x["환산점수_70%"] or "–")}</b>')
+        if x["백분위50%_평균백분위"] or x["백분위70%_평균백분위"]:
+            parts.append(f'평균백분위 50% <b>{e(x["백분위50%_평균백분위"] or "–")}</b> · 70% <b>{e(x["백분위70%_평균백분위"] or "–")}</b>')
+        if x["미제출사유"]:
+            parts.append(f'미제출 사유: {e(x["미제출사유"])}')
+        if x["경쟁률"]:
+            parts.append(f'경쟁률 {e(x["경쟁률"])} <span class="muted">(전형 결과 표)</span>')
+        if not parts:
+            parts.append('<span class="muted">값 없음</span>')
+    elif a:
+        x = a[0]
+        if x["컷1_등급"] or x["컷2_등급"]:
+            parts.append(" · ".join(f'{e(x[b + "_기준"])} <b>{e(x[b + "_등급"])}</b>' for b in ("컷1", "컷2") if x[b + "_등급"]) + ' <span class="muted">등급(9등급제)</span>')
+        else:
+            parts.append('<span class="muted">등급 컷 없음</span>')
+        if x["경쟁률"]:
+            parts.append(f'경쟁률 {e(x["경쟁률"])} <span class="muted">(전형정보 화면)</span>')
+        if x["비고"]:
+            parts.append(f'<span class="muted">[{e(x["비고"])}]</span>')
+    else:
+        return '<span class="muted">이름이 같은 행 없음</span>' + named
+    return tag("ref", "참고 2026") + "<br>" + "<br>".join(parts) + named
 
 
 def e(s):
@@ -107,7 +172,7 @@ def student_block(s):
     return out
 
 
-def build_rows(rows, picks, mins, sns):
+def build_rows(rows, picks, mins, sns, results):
     out, last = [], None
     label = {"수시": "수시모집 (최대 6회 지원)", "정시(가)": "정시 가군 (1회)", "정시(나)": "정시 나군 (1회)", "정시(다)": "정시 다군 (1회)"}
     for i, r in enumerate(rows):
@@ -115,7 +180,7 @@ def build_rows(rows, picks, mins, sns):
         if r["모집시기"] != last:  # 모집시기(군)별로 묶어 비교하기 쉽게 한다
             last = r["모집시기"]
             n = sum(1 for x in rows if x["모집시기"] == last)
-            out.append(f'<tr class="grp"><td colspan="9">{e(label.get(last, last))} · {n}건</td></tr>')
+            out.append(f'<tr class="grp"><td colspan="10">{e(label.get(last, last))} · {n}건</td></tr>')
         m, s = side_rows(mins, r), side_rows(sns, r)
         cnt = query.count_text(r) + ("" if "전형 총" in query.count_text(r) else "명")
         # 수능최저
@@ -149,7 +214,7 @@ def build_rows(rows, picks, mins, sns):
         memo = f'<div class="memo">{e(p["메모"])}</div>' if p.get("메모") else ""
         out.append(f'<tr><td><b>{uni}</b><div class="muted">{e(r["지역"])}</div></td><td>{e(r["모집단위"])}{memo}</td>'
                    f'<td><span class="tag t">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div></td>'
-                   f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="src">{e(src)}</td></tr>')
+                   f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="res">{result_cell(r, results, p.get("전년도입결"))}</td><td class="src">{e(src)}</td></tr>')
     return "\n".join(out)
 
 
@@ -166,7 +231,7 @@ table{border-collapse:collapse;width:100%}
 table.score{max-width:760px}table.score.naesin{max-width:none;margin-top:10px;font-size:13px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
 table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#aab1bc}
 .tablewrap{overflow-x:auto}
-table.list{min-width:1100px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
+table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
 table.list td{border-bottom:1px solid #eef0f3;padding:8px;vertical-align:top}table.list td:first-child{white-space:nowrap}
 tr.grp td{background:#f1f4f9;font-weight:700;font-size:12.5px;color:#3b4554;padding:6px 8px}
 td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
@@ -246,7 +311,7 @@ def main(argv=None):
         summary = f"수시 {c['수시']}/6 · 가군 {c['정시(가)']}/1 · 나군 {c['정시(나)']}/1 · 다군 {c['정시(다)']}/1"
         warn = f'<p class="line">{e(summary)}</p>' + "".join(f'<div class="warnbox">{e(m)}</div>' for m in msgs)
 
-    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"))
+    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results())
     today = date.today()
     doc = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -259,7 +324,7 @@ def main(argv=None):
 <div class="bar"><input id="q" type="search" placeholder="표 안에서 찾기 (예: 경영 서울)" aria-label="표 안에서 찾기">
 <span class="muted"><b id="cnt">{len(rows)}</b>건 표시{f' (전체 {total:,}건 중 앞 {MAX_ROWS}건 — 조건을 좁히세요)' if cut else ''}</span>
 <button type="button" onclick="window.print()">인쇄 / PDF 저장</button></div>
-<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>근거(인쇄 쪽)</th></tr></thead>
+<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>전년도 입결(참고)</th><th>근거(인쇄 쪽)</th></tr></thead>
 <tbody>
 {body}
 </tbody></table></div></section>
@@ -268,6 +333,8 @@ def main(argv=None):
 <p class="fine">· 모집인원·수능 최저학력기준·수능 반영방법은 자료집 원문에서 옮긴 값입니다. 세부내용의 띄어쓰기는 원문과 다를 수 있습니다.<br>
 · 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
 · '자료집 표에 없음'은 최저학력기준이 없다는 뜻이 아닙니다. 해당 대학 모집요강으로 확인해야 합니다.<br>
+· 전년도 입결(참고)은 대입정보포털 어디가(www.adiga.kr)에 실린 2026학년도 입시 결과입니다. 2026학년도는 내신 9등급제·선택형 수능이어서 2028학년도(내신 5등급제·통합형 수능) 성적과 그대로 비교할 수 없습니다.<br>
+· 입결은 대학·캠퍼스·모집시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행만 붙였습니다. 이름이 바뀐 곳은 상담에서 정한 2026학년도 이름으로 잇고 그 이름을 칸에 적었습니다. 이름이 같아도 선발 방법·모집인원이 달라졌을 수 있고, '이름이 같은 행 없음'은 입결이 없다는 뜻이 아닙니다. 환산점수는 대학마다 만점·환산식이 달라 대학끼리 비교할 수 없습니다.<br>
 · 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
 · 대학의 학과 개편·정원 조정 등으로 내용이 바뀔 수 있으므로 원서접수 전 반드시 해당 대학의 모집요강을 확인해야 합니다.</p></section>
 </div><script>{JS}</script></body></html>"""
