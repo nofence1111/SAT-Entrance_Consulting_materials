@@ -83,7 +83,9 @@ def student_block(s):
             "<td class='na'>–</td>" if (a in grade_only and key != "등급") else f"<td>{v(a, key)}</td>" for a in areas) + "</tr>"
     name = (s.get("학생") or {}).get("표시이름") or "(이름 없음)"
     ok = s.get("확인완료")
+    kind = su.get("성적구분") or ""
     out = f'<div class="who"><b>{e(name)}</b> · {e(su.get("시험") or "시험 미입력")} · '
+    out += (tag("t", "실채점(성적표)") if kind.startswith("실채점") else tag("warn", (kind or "성적구분 미입력") + " — 결과는 참고용")) + " "
     out += (tag("ok", "확인 완료") if ok else tag("warn", "확인 전 — 판정에 쓰지 않음")) + "</div>"
     out += f'<table class="score"><thead><tr><th></th>{head}</tr></thead><tbody>{rows}</tbody></table>'
     g1, g2 = hb.get("전교과_평균등급"), hb.get("국영수사과_평균등급")
@@ -97,9 +99,14 @@ def student_block(s):
 
 
 def build_rows(rows, picks, mins, sns):
-    out = []
+    out, last = [], None
+    label = {"수시": "수시모집 (최대 6회 지원)", "정시(가)": "정시 가군 (1회)", "정시(나)": "정시 나군 (1회)", "정시(다)": "정시 다군 (1회)"}
     for i, r in enumerate(rows):
         p = picks[i] if picks else {}
+        if r["모집시기"] != last:  # 모집시기(군)별로 묶어 비교하기 쉽게 한다
+            last = r["모집시기"]
+            n = sum(1 for x in rows if x["모집시기"] == last)
+            out.append(f'<tr class="grp"><td colspan="9">{e(label.get(last, last))} · {n}건</td></tr>')
         m, s = side_rows(mins, r), side_rows(sns, r)
         cnt = query.count_text(r) + ("" if "전형 총" in query.count_text(r) else "명")
         # 수능최저
@@ -152,6 +159,7 @@ table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#
 .tablewrap{overflow-x:auto}
 table.list{min-width:1100px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
 table.list td{border-bottom:1px solid #eef0f3;padding:8px;vertical-align:top}table.list td:first-child{white-space:nowrap}
+tr.grp td{background:#f1f4f9;font-weight:700;font-size:12.5px;color:#3b4554;padding:6px 8px}
 td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
 .tag{display:inline-block;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
 .tag.ok{background:var(--okbg);color:var(--ok)}.tag.ref{background:var(--refbg);color:var(--ref)}.tag.none{background:var(--nonebg);color:var(--none)}
@@ -167,7 +175,7 @@ td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub
 """
 
 JS = """
-var q=document.getElementById('q'),rows=[].slice.call(document.querySelectorAll('#list tbody tr')),c=document.getElementById('cnt');
+var q=document.getElementById('q'),rows=[].slice.call(document.querySelectorAll('#list tbody tr:not(.grp)')),c=document.getElementById('cnt');
 function f(){var t=q.value.trim().split(/\\s+/).filter(Boolean),n=0;rows.forEach(function(r){var s=r.textContent,ok=t.every(function(x){return s.indexOf(x)>=0});r.style.display=ok?'':'none';if(ok)n++});c.textContent=n}
 q.addEventListener('input',f);
 """
@@ -207,6 +215,12 @@ def main(argv=None):
         for it in missing:
             print("  -", json.dumps(it, ensure_ascii=False))
         return 1
+    # 모집시기(수시 → 가 → 나 → 다) 순으로 묶는다. 같은 시기 안에서는 받은 순서를 지킨다.
+    order = {"수시": 0, "정시(가)": 1, "정시(나)": 2, "정시(다)": 3}
+    idx = sorted(range(len(rows)), key=lambda i: (order.get(rows[i]["모집시기"], 9), i))
+    rows = [rows[i] for i in idx]
+    if picks:
+        picks = [picks[i] for i in idx]
     total = len(rows)
     cut = total > MAX_ROWS
     rows = rows[:MAX_ROWS]

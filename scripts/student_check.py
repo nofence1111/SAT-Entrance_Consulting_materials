@@ -31,7 +31,11 @@ def main(path):
     su = s.get("수능", {})
     note = s.get("읽기상태", {}) or {}
     print(f"### 확인표 — {s.get('학생', {}).get('표시이름') or '(이름 없음)'}")
-    print(f"시험: {su.get('시험') or '미입력'}\n")
+    kind = su.get("성적구분") or ""
+    print(f"시험: {su.get('시험') or '미입력'} · 성적구분: {kind or '미입력'}")
+    if not kind.startswith("실채점"):
+        print("※ 성적표(실채점)로 확인되지 않은 성적이다. 가채점·미확인 성적으로 낸 결과는 모두 '참고'로만 쓴다.")
+    print()
     print("| 영역 | 표준점수 | 백분위 | 등급 | 읽기 상태 |\n|---|---|---|---|---|")
     for a in SCORED + GRADE_ONLY:
         d = su.get(a) or {}
