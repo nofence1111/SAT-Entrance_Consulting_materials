@@ -9,6 +9,7 @@
   python3 scripts/query.py --univ 연세 --group          # 전형 단위로 묶어 보기
   python3 scripts/query.py --min --univ 고려대학교 --unit 경영   # 수능 최저학력기준(자료집 4-2)
   python3 scripts/query.py --suneung --univ 연세대학교 --period 정시   # 수능 반영방법(자료집 4-4)
+  python3 scripts/query.py --result --univ 가천대학교 --unit 간호 --period 수시   # 전년도(2026학년도) 입시결과(어디가)
 
 검색어는 부분 일치다. --univ 는 여러 개를 주면 하나라도 맞는 대학, --unit/--adm 은 모두 포함하는 행을 찾는다.
 """
@@ -130,6 +131,36 @@ def show_suneung(a):
     return 0
 
 
+RESULT_DB = ROOT / "data" / "입결" / "어디가_2026학년도_입시결과.csv"
+
+
+def show_result(a):
+    """전년도 입시결과(어디가). 2028학년도와 체제가 다른 2026학년도 결과이므로 언제나 '참고'다."""
+    with open(RESULT_DB, encoding="utf-8-sig", newline="") as f:
+        rows = [dict(r, 모집단위=r["학과명"] + " " + r["학과(표시명)"], 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+    print("출처: 대입정보포털 어디가(www.adiga.kr) 전형정보 — 2027학년도 화면의 '전년도 입시결과' = 2026학년도 입시 결과")
+    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
+    print("※ [참고] 2026학년도는 내신 9등급제·선택형 수능 체제다. 2028학년도(내신 5등급제·통합형 수능)와 등급 척도가 달라 그대로 비교할 수 없다.")
+    print("※ 컷은 어디가 화면에 표시된 '등급' 값과 기준(50%·70%)을 그대로 옮긴 것이다. 산출 방식(반영 교과·학년, 최종등록자 기준 여부)은 대학마다 다르므로 대학 발표 자료를 확인한다.")
+    print("※ 학과·전형 이름은 2026~2027학년도 기준이라 2028학년도 모집단위·전형명과 다를 수 있다. '-' 또는 빈칸은 어디가에 값이 없는 것이다.\n")
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            keep = [k for k in rows[0] if k not in ("모집단위", "모집인원", "전형합계(원문)")] if rows else ["대학명"]
+            w = csv.DictWriter(f, fieldnames=keep, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+    show = rows if a.limit == 0 else rows[: a.limit]
+    print(md_table(["대학", "학과", "시기", "전형유형", "전형명", "경쟁률", "모집인원(어디가)", "컷1", "컷2", "비고"],
+                   [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["학과명"], r["모집시기"], r["전형유형"],
+                     r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), r["경쟁률"], r["모집인원(어디가 표시)"],
+                     (r["컷1_기준"] + " " + r["컷1_등급"]).strip() or "-", (r["컷2_기준"] + " " + r["컷2_등급"]).strip() or "-", r["비고"]] for r in show]))
+    if len(rows) > len(show):
+        print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
 def md_table(head, lines):
     out = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
     out += ["| " + " | ".join(str(c).replace("|", "/") for c in l) + " |" for l in lines]
@@ -149,6 +180,7 @@ def main(argv=None):
     p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
     p.add_argument("--suneung", action="store_true", help="모집인원 대신 수능 반영방법(자료집 4-4: 활용지표·영역별 비율)을 조회")
     p.add_argument("--min", dest="minimum", action="store_true", help="모집인원 대신 수능 최저학력기준(자료집 4-2)을 조회")
+    p.add_argument("--result", action="store_true", help="모집인원 대신 전년도(2026학년도) 입시결과(어디가)를 조회 — 참고용")
     p.add_argument("--limit", type=int, default=60, help="화면 출력 행 수(기본 60, 0=전부)")
     p.add_argument("--csv", help="결과 전체를 CSV로 저장할 경로")
     a = p.parse_args(argv)
@@ -157,6 +189,8 @@ def main(argv=None):
         return show_minimum(a)
     if a.suneung:
         return show_suneung(a)
+    if a.result:
+        return show_result(a)
     rows = search(load(), a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, a.include_zero)
     total = sum(int(r["모집인원"]) for r in rows)
     print(f"출처: {SOURCE}")
