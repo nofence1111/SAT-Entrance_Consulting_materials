@@ -131,6 +131,9 @@ def e(s):
     return html.escape(str(s if s is not None else ""))
 
 
+GCLS = {"수시": "g0", "정시(가)": "g1", "정시(나)": "g2", "정시(다)": "g3"}      # 군별 색
+
+
 def tag(kind, text):
     return f'<span class="tag {kind}">{e(text)}</span>'
 
@@ -185,7 +188,7 @@ def build_rows(rows, picks, mins, sns, results, ratios):
         if r["모집시기"] != last:  # 모집시기(군)별로 묶어 비교하기 쉽게 한다
             last = r["모집시기"]
             n = sum(1 for x in rows if x["모집시기"] == last)
-            out.append(f'<tr class="grp"><td colspan="10">{e(label.get(last, last))} · {n}건</td></tr>')
+            out.append(f'<tr class="grp {GCLS.get(last, '')}"><td colspan="10">{e(label.get(last, last))} · {n}건</td></tr>')
         m, s = side_rows(mins, r), side_rows(sns, r)
         rt = side_rows(ratios, r)
         if rt:
@@ -225,39 +228,55 @@ def build_rows(rows, picks, mins, sns, results, ratios):
         adm = e(r["전형명"]) + ("" if r["정원구분"] == "정원내" else ' <span class="muted">(정원외)</span>')
         memo = f'<div class="memo">{e(p["메모"])}</div>' if p.get("메모") else ""
         out.append(f'<tr><td><b>{uni}</b><div class="muted">{e(r["지역"])}</div></td><td>{e(r["모집단위"])}{memo}</td>'
-                   f'<td><span class="tag t">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div>{rtxt}</td>'
+                   f'<td><span class="tag t {GCLS.get(r["모집시기"], '')}">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div>{rtxt}</td>'
                    f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="res">{result_cell(r, results, p.get("전년도입결"))}</td><td class="src">{e(src)}</td></tr>')
     return "\n".join(out)
 
 
 CSS = """
-:root{--ink:#1b2330;--sub:#5b6676;--line:#dfe3e8;--bg:#f4f5f7;--ok:#1d5fd1;--okbg:#e8f0fd;--ref:#b85c00;--refbg:#fff1df;--none:#6b7480;--nonebg:#eef0f3;--bad:#b3261e;--badbg:#fdecea}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
-.wrap{max-width:1500px;margin:0 auto;padding:20px}
-h1{font-size:20px;margin:0 0 2px}.sub{color:var(--sub);font-size:12.5px;margin-bottom:16px}
-section{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:14px}
-h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-h2 .n{display:inline-flex;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-size:12px;align-items:center;justify-content:center}
-.who{margin-bottom:8px}.line{margin:8px 0 0}.muted{color:var(--sub);font-size:12px}
-table{border-collapse:collapse;width:100%}
-table.score{max-width:760px}table.score.naesin{max-width:none;margin-top:10px;font-size:13px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
-table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#aab1bc}
-.tablewrap{overflow-x:auto}
-table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}.ratio{margin-top:4px;font-size:12.5px;min-width:150px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
-table.list td{border-bottom:1px solid #eef0f3;padding:8px;vertical-align:top}table.list td:first-child{white-space:nowrap}
-tr.grp td{background:#f1f4f9;font-weight:700;font-size:12.5px;color:#3b4554;padding:6px 8px}
-td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
-.tag{display:inline-block;border-radius:4px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
+:root{--ink:#17202e;--sub:#66758a;--faint:#98a3b3;--line:#e6eaf0;--bg:#f3f5f8;--card:#fff;--brand:#2b5ce6;--brandbg:#eaf0ff;
+--ok:#087a5b;--okbg:#e2f6ee;--ref:#b45f06;--refbg:#fff2dc;--none:#5d6b7e;--nonebg:#eef1f5;--bad:#c92a2a;--badbg:#ffecec;
+--g0:#6c4de0;--g0bg:#f1edff;--g1:#2b5ce6;--g1bg:#eaf0ff;--g2:#0b8f7a;--g2bg:#e3f6f2;--g3:#d97a06;--g3bg:#fff3e0}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;letter-spacing:-.01em;font-feature-settings:"tnum";-webkit-font-smoothing:antialiased}
+.wrap{max-width:1520px;margin:0 auto;padding:28px 24px 48px}
+h1{font-size:26px;line-height:1.3;font-weight:800;letter-spacing:-.03em;margin:0 0 6px}
+.sub{color:var(--sub);font-size:13px;margin-bottom:22px}
+section{background:var(--card);border-radius:20px;padding:22px 24px;margin-bottom:16px;box-shadow:0 1px 2px rgba(23,32,46,.04),0 8px 24px -12px rgba(23,32,46,.10)}
+h2{font-size:17px;font-weight:700;letter-spacing:-.02em;margin:0 0 14px;display:flex;align-items:center;gap:10px}
+h2 .n{display:inline-flex;width:26px;height:26px;border-radius:9px;background:var(--brand);color:#fff;font-size:13px;font-weight:700;align-items:center;justify-content:center}
+.who{margin-bottom:12px;font-size:15px}.who b{font-size:17px}.line{margin:10px 0 0}.muted{color:var(--sub);font-size:12px}
+table{border-collapse:separate;border-spacing:0;width:100%}
+table.score{max-width:780px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+table.score.naesin{max-width:none;margin-top:12px;font-size:13px}
+table.score th,table.score td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:8px 10px;text-align:center}
+table.score tr>*:last-child{border-right:0}table.score tr:last-child>*{border-bottom:0}
+table.score th{background:#f7f9fc;font-weight:600;font-size:12.5px;color:var(--sub)}table.score td{font-weight:600}td.na{color:var(--faint);font-weight:400}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px}
+table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}.ratio{margin-top:5px;font-size:12.5px;min-width:150px}
+table.list th{position:sticky;top:0;z-index:1;background:#f7f9fc;border-bottom:1px solid var(--line);padding:11px 12px;text-align:left;font-size:12.5px;font-weight:600;color:var(--sub);white-space:nowrap}
+table.list td{border-bottom:1px solid #eff2f6;padding:12px;vertical-align:top}table.list td:first-child{white-space:nowrap}
+table.list td:nth-child(2){min-width:170px}table.list td.src{white-space:normal;min-width:120px}
+table.list td:first-child b{font-size:14.5px;letter-spacing:-.02em}
+table.list tbody tr:not(.grp):hover td{background:#fafbfe}table.list tbody tr:last-child td{border-bottom:0}
+tr.grp td{background:var(--gbg,#f1f4f9);color:var(--g,#3b4554);font-weight:700;font-size:13px;padding:9px 12px;box-shadow:inset 4px 0 0 var(--g,#3b4554)}
+.g0{--g:var(--g0);--gbg:var(--g0bg)}.g1{--g:var(--g1);--gbg:var(--g1bg)}.g2{--g:var(--g2);--gbg:var(--g2bg)}.g3{--g:var(--g3);--gbg:var(--g3bg)}
+td.num{text-align:right;white-space:nowrap;font-weight:700;font-size:15px}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
+.tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap}
 .tag.ok{background:var(--okbg);color:var(--ok)}.tag.ref{background:var(--refbg);color:var(--ref)}.tag.none{background:var(--nonebg);color:var(--none)}
-.tag.bad,.tag.warn{background:var(--badbg);color:var(--bad)}.tag.t{background:#eef0f3;color:#3b4554}
-.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.bar input{flex:1;min-width:220px;max-width:420px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit}
-.bar button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
-.warnbox{background:var(--badbg);color:var(--bad);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-weight:600}
-.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--sub)}
-.memo{margin-top:4px;font-size:12.5px;color:var(--ref)}details{font-size:12.5px;color:var(--sub)}summary{cursor:pointer}
-.fine{font-size:12px;color:var(--sub);line-height:1.7}
-@media print{body{background:#fff;font-size:10.5pt}.bar,.noprint{display:none}section{border:0;padding:0;break-inside:auto}table.list{min-width:0}tr{break-inside:avoid}@page{size:A4 landscape;margin:12mm}}
+.tag.bad,.tag.warn{background:var(--badbg);color:var(--bad)}.tag.t{background:var(--gbg,#eef1f5);color:var(--g,#3b4554)}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.bar input{flex:1;min-width:220px;max-width:440px;border:1px solid transparent;background:var(--bg);border-radius:12px;padding:10px 14px;font:inherit}
+.bar input:focus{outline:0;border-color:var(--brand);background:#fff;box-shadow:0 0 0 4px var(--brandbg)}
+.bar button{border:0;background:var(--brand);color:#fff;font-weight:700;border-radius:12px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}
+.bar button:hover{filter:brightness(.94)}.bar button:focus-visible{outline:3px solid var(--brandbg);outline-offset:2px}
+.warnbox{background:var(--badbg);color:var(--bad);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-weight:700}
+.legend{display:flex;gap:10px 20px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin-bottom:6px}.legend span{display:inline-flex;gap:8px;align-items:center}
+.memo{margin-top:6px;font-size:12.5px;color:var(--ref);background:var(--refbg);border-radius:8px;padding:4px 8px;display:inline-block}
+details{font-size:12.5px;color:var(--sub)}summary{cursor:pointer}
+.fine{font-size:12.5px;color:var(--sub);line-height:1.8;margin-bottom:0}
+@media(max-width:720px){.wrap{padding:18px 12px 32px}h1{font-size:21px}section{padding:16px 14px;border-radius:16px}}
+@media print{body{background:#fff;font-size:10.5pt}.bar,.noprint{display:none}.wrap{padding:0}section{box-shadow:none;border-radius:0;padding:0;break-inside:auto}.tablewrap{border:0;overflow:visible}table.list{min-width:0}table.list th{position:static}tr{break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4 landscape;margin:12mm}}
 """
 
 JS = """
@@ -327,7 +346,9 @@ def main(argv=None):
     today = date.today()
     doc = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>2028 대입 상담 결과</title><style>{CSS}</style></head><body><div class="wrap">
+<title>2028 대입 상담 결과</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>{CSS}</style></head><body><div class="wrap">
 <h1>2028학년도 대입 상담 결과{(' — ' + e(title)) if title else ''}</h1>
 <div class="sub">작성일 {today.year}. {today.month}. {today.day}. · 자료: 대교협 「2028학년도 대학입학전형시행계획 주요사항」 4-1·4-2·4-4 (자료 기준일 2026. 10. 20.)</div>
 <section><h2><span class="n">1</span>입력 — 학생 성적</h2>{student_block(student)}</section>
