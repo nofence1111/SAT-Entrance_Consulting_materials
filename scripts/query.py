@@ -133,6 +133,7 @@ def show_suneung(a):
 
 RESULT_DB = ROOT / "data" / "입결" / "어디가_2026학년도_입시결과.csv"
 JS_DB = ROOT / "data" / "입결" / "어디가_2026학년도_정시결과.csv"
+SS_DB = ROOT / "data" / "입결" / "어디가_2026학년도_수시결과.csv"
 
 
 def show_result(a):
@@ -160,6 +161,18 @@ def show_result(a):
         more(rows, show)
     else:
         print("\n[1] 전형정보 화면(경쟁률·등급 컷) 자료는 아직 없다.")
+    if SS_DB.exists() and not (a.period and not any(p.startswith("수시") for p in a.period)) and not a.region:
+        with open(SS_DB, encoding="utf-8-sig", newline="") as f:
+            rows = [dict(r, 정원구분="", 지역="", 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+        rows = [r for r in search(rows, a.univ, a.unit, a.adm, a.period, (), (), "전체", True)
+                if not a.type_ or any(r["전형유형"] in t.replace(" ", "") for t in a.type_)]
+        print(f"\n[3] 학생부종합·학생부교과 전형 결과 — 학생부 환산점수·환산등급 (수시) · {len(rows):,}행")
+        print("   대학이 어디가에 제출한 표다. 환산등급·환산점수는 대학별 반영 교과·환산식으로 낸 값이라 대학끼리, 또 학생부 단순 평균등급과 그대로 비교할 수 없다(9등급제 기준).\n")
+        show = cut(rows)
+        print(md_table(["대학", "모집단위", "유형", "전형명", "모집(최종)", "경쟁률", "충원", "환산등급 50%", "환산등급 70%", "환산점수 50%", "환산점수 70%", "총점", "미제출 사유"],
+                       [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["모집단위"], r["전형유형"], r["전형명"], r["모집인원_최종"], r["경쟁률"], r["충원인원"],
+                         r["학생부환산등급_50%"], r["학생부환산등급_70%"], r["학생부환산점수_50%"], r["학생부환산점수_70%"], r["학생부총점"], r["미제출사유"]] for r in show]))
+        more(rows, show)
     if JS_DB.exists() and not (a.period and all(p == "수시" for p in a.period)) and not (a.type_ and "수능위주" not in a.type_) and not a.region:
         with open(JS_DB, encoding="utf-8-sig", newline="") as f:
             rows = [dict(r, 정원구분="", 전형유형="수능위주", 지역="", 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
