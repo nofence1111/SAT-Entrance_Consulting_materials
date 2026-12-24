@@ -71,7 +71,7 @@ def parse_groups(s):
 
 def parse_list(s):
     """학과 목록 한 쪽: 전형 건수, 마지막 쪽 번호, [(학과코드, 대학표시명, 학과표시명, 지역)]"""
-    total = int(re.search(r'id="totalAdmssCnt"\s*value="(\d+)"', s).group(1))
+    total = int(re.search(r'id="totalAdmssCnt"\s*value="([\d,]+)"', s).group(1).replace(",", ""))
     pages = [int(x) for x in re.findall(r"fnSearch\((\d+)\)", s)]
     rows = []
     for blk in re.split(r'<div class="norList vw">', s)[1:]:
