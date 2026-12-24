@@ -132,32 +132,53 @@ def show_suneung(a):
 
 
 RESULT_DB = ROOT / "data" / "입결" / "어디가_2026학년도_입시결과.csv"
+JS_DB = ROOT / "data" / "입결" / "어디가_2026학년도_정시결과.csv"
 
 
 def show_result(a):
     """전년도 입시결과(어디가). 2028학년도와 체제가 다른 2026학년도 결과이므로 언제나 '참고'다."""
-    with open(RESULT_DB, encoding="utf-8-sig", newline="") as f:
-        rows = [dict(r, 모집단위=r["학과명"] + " " + r["학과(표시명)"], 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
-    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
-    print("출처: 대입정보포털 어디가(www.adiga.kr) 전형정보 — 2027학년도 화면의 '전년도 입시결과' = 2026학년도 입시 결과")
-    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
-    print("※ [참고] 2026학년도는 내신 9등급제·선택형 수능 체제다. 2028학년도(내신 5등급제·통합형 수능)와 등급 척도가 달라 그대로 비교할 수 없다.")
-    print("※ 컷은 어디가 화면에 표시된 '등급' 값과 기준(50%·70%)을 그대로 옮긴 것이다. 산출 방식(반영 교과·학년, 최종등록자 기준 여부)은 대학마다 다르므로 대학 발표 자료를 확인한다.")
-    print("※ 학과·전형 이름은 2026~2027학년도 기준이라 2028학년도 모집단위·전형명과 다를 수 있다. '-' 또는 빈칸은 어디가에 값이 없는 것이다.\n")
-    if a.csv:
-        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
-            keep = [k for k in rows[0] if k not in ("모집단위", "모집인원", "전형합계(원문)")] if rows else ["대학명"]
-            w = csv.DictWriter(f, fieldnames=keep, extrasaction="ignore")
-            w.writeheader()
-            w.writerows(rows)
-        print(f"CSV 저장: {a.csv}\n")
-    show = rows if a.limit == 0 else rows[: a.limit]
-    print(md_table(["대학", "학과", "시기", "전형유형", "전형명", "경쟁률", "모집인원(어디가)", "컷1", "컷2", "비고"],
-                   [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["학과명"], r["모집시기"], r["전형유형"],
-                     r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), r["경쟁률"], r["모집인원(어디가 표시)"],
-                     (r["컷1_기준"] + " " + r["컷1_등급"]).strip() or "-", (r["컷2_기준"] + " " + r["컷2_등급"]).strip() or "-", r["비고"]] for r in show]))
-    if len(rows) > len(show):
-        print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    print("출처: 대입정보포털 어디가(www.adiga.kr) — 2027학년도 화면의 '전년도 입시결과' = 2026학년도 입시 결과")
+    print("※ [참고] 2026학년도는 내신 9등급제·선택형 수능 체제다. 2028학년도(내신 5등급제·통합형 수능)와 척도가 달라 그대로 비교할 수 없다.")
+    print("※ 학과·전형 이름은 2026~2027학년도 기준이라 2028학년도 모집단위·전형명과 다를 수 있다. 빈칸·'-'는 어디가에 값이 없는 것이다.")
+    cut = lambda rows: rows if a.limit == 0 else rows[: a.limit]
+
+    def more(rows, show):
+        if len(rows) > len(show):
+            print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+
+    if RESULT_DB.exists():
+        with open(RESULT_DB, encoding="utf-8-sig", newline="") as f:
+            rows = [dict(r, 모집단위=r["학과명"] + " " + r["학과(표시명)"], 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+        rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+        print(f"\n[1] 전형정보 화면 — 경쟁률·등급 컷 (수시 중심) · {len(rows):,}행")
+        print("   컷은 화면에 표시된 '등급' 값과 기준(50%·70%)이다. 산출 방식(반영 교과·학년 등)은 대학마다 다르다.\n")
+        show = cut(rows)
+        print(md_table(["대학", "학과", "시기", "전형유형", "전형명", "경쟁률", "모집인원(어디가)", "컷1", "컷2", "비고"],
+                       [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["학과명"], r["모집시기"], r["전형유형"],
+                         r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), r["경쟁률"], r["모집인원(어디가 표시)"],
+                         (r["컷1_기준"] + " " + r["컷1_등급"]).strip() or "-", (r["컷2_기준"] + " " + r["컷2_등급"]).strip() or "-", r["비고"]] for r in show]))
+        more(rows, show)
+    else:
+        print("\n[1] 전형정보 화면(경쟁률·등급 컷) 자료는 아직 없다.")
+    if JS_DB.exists() and not (a.period and all(p == "수시" for p in a.period)) and not (a.type_ and "수능위주" not in a.type_) and not a.region:
+        with open(JS_DB, encoding="utf-8-sig", newline="") as f:
+            rows = [dict(r, 정원구분="", 전형유형="수능위주", 지역="", 모집인원="1", **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+        rows = search(rows, a.univ, a.unit, a.adm, a.period, (), (), "전체", True)
+        print(f"\n[2] 수능위주전형 전형 결과 — 환산점수·백분위 (정시) · {len(rows):,}행")
+        print("   대학이 어디가에 제출한 표다. 환산점수는 대학별 만점·환산식이 달라 대학끼리 비교할 수 없다. 백분위·등급 칸은 표의 '백분위 50%'·'백분위 70%' 아래 값을 그대로 옮긴 것이며, 산출 기준(최종등록자 여부 등)은 대학 발표 자료를 확인한다.\n")
+        show = cut(rows)
+        print(md_table(["대학", "모집단위", "시기", "전형명", "모집(최종)", "경쟁률", "충원", "환산 50%", "환산 70%", "평균백분위 50%", "평균백분위 70%", "영어등급 50%", "영어등급 70%", "미제출 사유"],
+                       [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["모집단위"], r["모집시기"], r["전형명"], r["모집인원_최종"], r["경쟁률"],
+                         r["충원인원"], r["환산점수_50%"], r["환산점수_70%"], r["백분위50%_평균백분위"], r["백분위70%_평균백분위"],
+                         r["백분위50%_영어등급"], r["백분위70%_영어등급"], r["미제출사유"]] for r in show]))
+        more(rows, show)
+        if a.csv:
+            with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+                keep = [k for k in rows[0] if k not in ("정원구분", "전형유형", "지역", "모집인원", "전형합계(원문)")] if rows else ["대학명"]
+                w = csv.DictWriter(f, fieldnames=keep, extrasaction="ignore")
+                w.writeheader()
+                w.writerows(rows)
+            print(f"\n정시 결과 CSV 저장: {a.csv}")
     return 0
 
 
