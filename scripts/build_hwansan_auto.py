@@ -102,6 +102,14 @@ def parse(f):
                     seen = True
                     ok = len(toks) == 9
                     how = "글자 줄" if ok else "글자 줄(값이 9개가 아님: 합쳐진 칸일 수 있어 등급에 배정하지 않음)"
+                    if ok:
+                        # 첫 값부터 줄 끝까지 값과 빈칸만 있어야 한다(라벨 속 숫자가 값으로 섞이는 것을 막음)
+                        rest = NUM.sub("", line[NUM.search(line).start():]).strip()
+                        nums = [float(x.replace("점", "").replace("만점", "0")) for x in toks]
+                        if rest:
+                            ok, how = False, "글자 줄(값 사이에 글자가 있어 등급에 배정하지 않음)"
+                        elif nums != sorted(nums) and nums != sorted(nums, reverse=True):
+                            ok, how = False, "글자 줄(값이 등급 순서대로 늘거나 줄지 않아 등급에 배정하지 않음)"
                     if ok and toks in cellrows:
                         how = "글자 줄·표 칸 모두 일치"
                     below = " ".join(x.strip() for x in lines[i:i + 13])     # 행 라벨('영어' 등)이 표 중간 줄에 따로 있는 경우를 위해
