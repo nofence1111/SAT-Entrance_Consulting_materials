@@ -33,7 +33,7 @@ BASE = ("searchSyr=2027&searchUnvCodeAllYn=&user=&cnrtYear=2026&slcnGroupCd=&rcm
         "&admssLink=option1&searchKorean=&searchMath=&searchScience=&inputLeft=1&inputRight=90&leftLevelText=1&rightLevelText=9&searchPryrEtenRsltGrdCn=")
 
 
-def post(path, data, marker, tries=8):
+def post(path, data, marker, tries=14):
     """요청을 보내고 본문을 돌려준다. 이 사이트는 가끔 404를 주므로 기대한 표식(marker)이 있을 때까지 다시 시도한다."""
     for i in range(tries):
         r = subprocess.run(["curl", "-sS", "-m", "60", "-A", UA, "-e", VIEW, "-H", "X-Requested-With: XMLHttpRequest",
