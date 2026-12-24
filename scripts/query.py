@@ -101,6 +101,41 @@ def show_minimum(a):
     return 0
 
 
+RATIO_DB = ROOT / "data" / "2028" / "전형요소.csv"
+RATIO_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-2)」 전형별 전형요소 반영비율, 자료 기준일 2026. 10. 20."
+ELEMS = ["학생부", "수능", "면접", "논술", "1단계성적", "실기", "서류", "기타"]
+
+
+def ratio_text(r):
+    """한 행(한 단계)의 전형요소 비율을 '서류 100' 같은 글로."""
+    return " + ".join(f"{e} {r['비율_' + e]}" for e in ELEMS if r["비율_" + e])
+
+
+def show_ratio(a):
+    with open(RATIO_DB, encoding="utf-8-sig", newline="") as f:
+        rows = [dict(r, 모집단위=r["모집단위목록"], **{"전형합계(원문)": ""}) for r in csv.DictReader(f)]
+    rows = search(rows, a.univ, a.unit, a.adm, a.period, a.type_, a.region, a.quota, True)
+    print(f"출처: {RATIO_SOURCE}")
+    print(f"결과 {len(rows):,}행 · 대학 {len({r['대학명'] for r in rows})}곳")
+    print("※ 단계별 전형은 1단계 행과 2단계 행이 따로 있다. 1단계의 선발비율(%)은 모집인원 대비 1단계 선발 배수(300 = 3배수)다. '서류'는 학교생활기록부, 실기·실적 증명서 등, '기타'는 체력검정, 인적성검사 등(원문 일러두기).")
+    print("※ 같은 전형 안에서도 모집단위에 따라 전형요소와 비율이 다를 수 있다. 전형요소별 세부 반영방법은 모집요강을 확인한다.\n")
+    if a.csv:
+        with open(a.csv, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k not in ("모집단위", "전형합계(원문)")] if rows else ["대학명"], extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+        print(f"CSV 저장: {a.csv}\n")
+    show = rows if a.limit == 0 else rows[: a.limit]
+    cut = lambda t, n: t if len(t) <= n else t[:n] + "…"
+    print(md_table(["대학", "시기", "전형명", "모집단위", "인원", "선발방법", "선발비율(%)", "전형요소 반영비율(%)", "비고", "쪽"],
+                   [[r["대학명"] + ("" if r["캠퍼스"] == "본교" else f"({r['캠퍼스']})"), r["모집시기"],
+                     r["전형명"] + ("" if r["정원구분"] == "정원내" else " (정원외)"), cut(r["모집단위목록"], 70 if a.limit else 10000),
+                     r["모집인원"], r["선발방법"], r["선발비율"], ratio_text(r), r["비고"], r["원문쪽"]] for r in show]))
+    if len(rows) > len(show):
+        print(f"\n… {len(rows) - len(show):,}행 더 있음 (--limit 0 또는 --csv)")
+    return 0
+
+
 SN_DB = ROOT / "data" / "2028" / "수능반영.csv"
 SN_SOURCE = "대교협 「2028학년도 대학입학전형시행계획 주요사항(4-4)」 대학수학능력시험 반영방법, 자료 기준일 2026. 10. 20."
 
@@ -213,12 +248,15 @@ def main(argv=None):
     p.add_argument("--include-zero", action="store_true", help="모집인원 0명(수시 미충원 이월 등)도 포함")
     p.add_argument("--group", action="store_true", help="전형 단위로 묶어 출력")
     p.add_argument("--suneung", action="store_true", help="모집인원 대신 수능 반영방법(자료집 4-4: 활용지표·영역별 비율)을 조회")
+    p.add_argument("--ratio", action="store_true", help="모집인원 대신 전형요소 반영비율·선발 단계(자료집 4-2)를 조회")
     p.add_argument("--min", dest="minimum", action="store_true", help="모집인원 대신 수능 최저학력기준(자료집 4-2)을 조회")
     p.add_argument("--result", action="store_true", help="모집인원 대신 전년도(2026학년도) 입시결과(어디가)를 조회 — 참고용")
     p.add_argument("--limit", type=int, default=60, help="화면 출력 행 수(기본 60, 0=전부)")
     p.add_argument("--csv", help="결과 전체를 CSV로 저장할 경로")
     a = p.parse_args(argv)
 
+    if a.ratio:
+        return show_ratio(a)
     if a.minimum:
         return show_minimum(a)
     if a.suneung:

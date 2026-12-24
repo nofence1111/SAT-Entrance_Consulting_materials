@@ -172,7 +172,7 @@ def student_block(s):
     return out
 
 
-def build_rows(rows, picks, mins, sns, results):
+def build_rows(rows, picks, mins, sns, results, ratios):
     out, last = [], None
     label = {"수시": "수시모집 (최대 6회 지원)", "정시(가)": "정시 가군 (1회)", "정시(나)": "정시 나군 (1회)", "정시(다)": "정시 다군 (1회)"}
     for i, r in enumerate(rows):
@@ -182,6 +182,13 @@ def build_rows(rows, picks, mins, sns, results):
             n = sum(1 for x in rows if x["모집시기"] == last)
             out.append(f'<tr class="grp"><td colspan="10">{e(label.get(last, last))} · {n}건</td></tr>')
         m, s = side_rows(mins, r), side_rows(sns, r)
+        rt = side_rows(ratios, r)
+        if rt:
+            steps = list(dict.fromkeys((x["선발방법"] if x["선발방법"] == "일괄합산" else f'{x["선발방법"]}({x["선발비율"]}%)') + " " + query.ratio_text(x) for x in rt))
+            rtxt = '<div class="ratio">' + "<br>".join(e(t) for t in steps) + "</div>"
+            rsrc = ", ".join(dict.fromkeys(f"4-2 {x['원문쪽']}쪽" for x in rt))
+        else:
+            rtxt, rsrc = '<div class="ratio muted">전형요소: 자료집 표에 없음</div>', ""
         cnt = query.count_text(r) + ("" if "전형 총" in query.count_text(r) else "명")
         # 수능최저
         if m:
@@ -208,12 +215,12 @@ def build_rows(rows, picks, mins, sns, results):
             ssrc = ", ".join(dict.fromkeys(f"4-4 {x['원문쪽']}쪽" for x in s))
         else:
             stxt, ssrc = ('<span class="muted">–</span>' if not r["모집시기"].startswith("정시") else tag("none", "자료집 표에 없음")), ""
-        src = ", ".join(x for x in (f"4-1 {r['원문쪽']}쪽", msrc, ssrc) if x)
+        src = ", ".join(dict.fromkeys(x for part in (f"4-1 {r['원문쪽']}쪽", rsrc, msrc, ssrc) if part for x in part.split(", ")))
         uni = e(r["대학명"]) + ("" if r["캠퍼스"] == "본교" else f' <span class="muted">{e(r["캠퍼스"])}</span>')
         adm = e(r["전형명"]) + ("" if r["정원구분"] == "정원내" else ' <span class="muted">(정원외)</span>')
         memo = f'<div class="memo">{e(p["메모"])}</div>' if p.get("메모") else ""
         out.append(f'<tr><td><b>{uni}</b><div class="muted">{e(r["지역"])}</div></td><td>{e(r["모집단위"])}{memo}</td>'
-                   f'<td><span class="tag t">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div></td>'
+                   f'<td><span class="tag t">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div>{rtxt}</td>'
                    f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="res">{result_cell(r, results, p.get("전년도입결"))}</td><td class="src">{e(src)}</td></tr>')
     return "\n".join(out)
 
@@ -231,7 +238,7 @@ table{border-collapse:collapse;width:100%}
 table.score{max-width:760px}table.score.naesin{max-width:none;margin-top:10px;font-size:13px}table.score th,table.score td{border:1px solid var(--line);padding:5px 8px;text-align:center}
 table.score th{background:#f8f9fb;font-weight:600;font-size:12.5px}td.na{color:#aab1bc}
 .tablewrap{overflow-x:auto}
-table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
+table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}.ratio{margin-top:4px;font-size:12.5px;min-width:150px}table.list th{background:#f8f9fb;border-bottom:2px solid var(--line);padding:8px;text-align:left;font-size:12.5px;color:var(--sub);white-space:nowrap}
 table.list td{border-bottom:1px solid #eef0f3;padding:8px;vertical-align:top}table.list td:first-child{white-space:nowrap}
 tr.grp td{background:#f1f4f9;font-weight:700;font-size:12.5px;color:#3b4554;padding:6px 8px}
 td.num{text-align:right;white-space:nowrap}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
@@ -311,7 +318,7 @@ def main(argv=None):
         summary = f"수시 {c['수시']}/6 · 가군 {c['정시(가)']}/1 · 나군 {c['정시(나)']}/1 · 다군 {c['정시(다)']}/1"
         warn = f'<p class="line">{e(summary)}</p>' + "".join(f'<div class="warnbox">{e(m)}</div>' for m in msgs)
 
-    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results())
+    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results(), load_side("전형요소.csv"))
     today = date.today()
     doc = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -324,13 +331,14 @@ def main(argv=None):
 <div class="bar"><input id="q" type="search" placeholder="표 안에서 찾기 (예: 경영 서울)" aria-label="표 안에서 찾기">
 <span class="muted"><b id="cnt">{len(rows)}</b>건 표시{f' (전체 {total:,}건 중 앞 {MAX_ROWS}건 — 조건을 좁히세요)' if cut else ''}</span>
 <button type="button" onclick="window.print()">인쇄 / PDF 저장</button></div>
-<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>전년도 입결(참고)</th><th>근거(인쇄 쪽)</th></tr></thead>
+<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형 · 전형요소(%)</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>전년도 입결(참고)</th><th>근거(인쇄 쪽)</th></tr></thead>
 <tbody>
 {body}
 </tbody></table></div></section>
 <section><h2><span class="n">3</span>표시 기준과 유의 사항</h2>
 <div class="legend"><span>{tag('ok', '확정')} 공식 자료의 값으로 계산·확인</span><span>{tag('ref', '참고')} 전년도 입결 등에 기반한 추정</span><span>{tag('none', '자료집 표에 없음')} 추정하지 않음 — 모집요강 확인</span></div>
 <p class="fine">· 모집인원·수능 최저학력기준·수능 반영방법은 자료집 원문에서 옮긴 값입니다. 세부내용의 띄어쓰기는 원문과 다를 수 있습니다.<br>
+· 전형요소(%)는 자료집 4-2의 값입니다. '1단계(300%)'는 모집인원의 3배수를 1단계에서 선발한다는 뜻이고, '서류'는 학교생활기록부·실기/실적 증명서 등, '기타'는 체력검정·인적성검사 등입니다(원문 일러두기).<br>
 · 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
 · '자료집 표에 없음'은 최저학력기준이 없다는 뜻이 아닙니다. 해당 대학 모집요강으로 확인해야 합니다.<br>
 · 전년도 입결(참고)은 대입정보포털 어디가(www.adiga.kr)에 실린 2026학년도 입시 결과입니다. 2026학년도는 내신 9등급제·선택형 수능이어서 2028학년도(내신 5등급제·통합형 수능) 성적과 그대로 비교할 수 없습니다.<br>
