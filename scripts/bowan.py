@@ -74,6 +74,8 @@ def material(student, spec):
             head = " ".join(str(x[k]) + ("학년" if k == "학년" else "학기" if k == "학기" else "") for k in ("학년", "학기", "과목", "영역") if x.get(k) is not None)
             print(f"- [{head}] {x.get('내용') or '(읽지 못함)'}")
     mins, ratios, hakbu = side("수능최저.csv"), side("전형요소.csv"), side("학생부반영.csv")
+    import gwonjang
+    grows, gkinds = gwonjang.load(), gwonjang.load_kinds()
     print("\n## 목표 대학·전형별 공식 자료")
     for it in spec["항목"]:
         u, adm, unit, per = it["대학명"], it["전형명"], it["모집단위"], it["모집시기"]
@@ -92,8 +94,18 @@ def material(student, spec):
         for r in hakbu:
             if same(r) and hit(r, "모집단위목록"):
                 print(f"- 학생부 반영(4-3 인쇄 {r['원문쪽']}쪽): {r['상세및반영방법'][:400]}")
+        st = gwonjang.status(grows, gkinds, u)
+        ghit = gwonjang.lookup(grows, u, unit) if not st else []
+        print("- 권장과목(자료집 PART 02, 참고 — 필수 이수 기준 아님):")
+        if st:
+            print(f"  {st}")
+        elif not ghit:
+            print(f"  '{unit}'이(가) 들어간 모집단위 행이 없음. 이름이 다르게 실렸을 수 있으니 `gwonjang.py --univ {u}`로 모집단위 목록을 확인한다(없으면 '자료집에 없음, 모집요강 확인 필요').")
+        for r in ghit:
+            for ln in gwonjang.show_row(r) + gwonjang.show_compare(r, student):
+                print("  " + ln)
         print("- 조회: query.py --min / --ratio / --hakbu 로 같은 행을 다시 확인한다. 모집단위가 묶음 이름(계열·대학)으로 실린 전형은 위에서 빠질 수 있다.")
-    print(f"\n## 더 읽을 자료(직접 열어 쪽수와 함께 인용)\n- 권장과목: {GUIDE} (PART 02 대학별 권장과목. '필수 이수 기준'이 아니라 참고 자료라고 자료집 머리말에 적혀 있음)\n"
+    print(f"\n## 더 읽을 자료(직접 열어 쪽수와 함께 인용)\n- 권장과목: 위 표는 {GUIDE} 의 PART 02를 옮긴 것(data/2028/권장과목.csv). 추천에 쓰기 전에 적힌 쪽을 열어 확인한다. 이수 대조는 과목 이름이 같은지만 본 것이고 '○과목 이상'·'또는' 조건은 풀이하지 않았다\n"
           "- 대학별 학생부전형 가이드북·전형시행계획: sources/ 아래 해당 대학 파일\n- 서류·면접의 세부 평가 내용은 자료집 표에 없다. 가이드북에서 확인한 것만 '참고'로 쓰고, 확인하지 못하면 '모집요강 확인 필요'로 둔다.")
 
 
