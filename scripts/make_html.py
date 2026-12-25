@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import query  # noqa: E402
+import pyeonggyun
 import naesin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -90,7 +91,8 @@ def result_cell(r, results, link=None):
     link(목록 파일의 "전년도입결": {"학과명": …, "전형명": …}): 이름이 바뀐 경우 상담에서 정한 2026학년도 이름으로 잇고, 그 이름을 화면에 밝힌다.
     없거나 여럿이면 값을 고르지 않는다.
     """
-    cut, js = results
+    cut, js = results[:2]
+    me = results[2] if len(results) > 2 else None      # 학생 평균백분위(확인 완료·백분위 입력이 모두 있을 때만)
     link = link or {}
     unit, adm = link.get("학과명") or r["모집단위"], link.get("전형명") or r["전형명"]
     key = (r["대학명"], link.get("캠퍼스") or r["캠퍼스"], r["모집시기"], norm_r(adm), norm_r(unit))
@@ -106,6 +108,14 @@ def result_cell(r, results, link=None):
             parts.append(f'환산점수 50% <b>{e(x["환산점수_50%"] or "–")}</b> · 70% <b>{e(x["환산점수_70%"] or "–")}</b>')
         if x["백분위50%_평균백분위"] or x["백분위70%_평균백분위"]:
             parts.append(f'평균백분위 50% <b>{e(x["백분위50%_평균백분위"] or "–")}</b> · 70% <b>{e(x["백분위70%_평균백분위"] or "–")}</b>')
+            if me is not None:
+                cmp_ = pyeonggyun.compare(me, x)
+                diffs = [f'{c}보다 <b>{e(pyeonggyun.sign(d))}</b>' for c, _, d, _ in cmp_ if d is not None]
+                skip = sorted({sh for _, _, d, sh in cmp_ if d is None})
+                if diffs:
+                    parts.append(f'학생 평균백분위 {e(pyeonggyun.one(me))} → ' + " · ".join(diffs) + ' <span class="muted">(학생 값 − 2026 값)</span>')
+                if skip:
+                    parts.append(f'<span class="muted">학생 값과의 차이 계산 안 함 — {e("; ".join(skip))}</span>')
         if x["미제출사유"]:
             parts.append(f'미제출 사유: {e(x["미제출사유"])}')
         if x["경쟁률"]:
@@ -342,7 +352,10 @@ def main(argv=None):
         summary = f"수시 {c['수시']}/6 · 가군 {c['정시(가)']}/1 · 나군 {c['정시(나)']}/1 · 다군 {c['정시(다)']}/1"
         warn = f'<p class="line">{e(summary)}</p>' + "".join(f'<div class="warnbox">{e(m)}</div>' for m in msgs)
 
-    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results(), load_side("전형요소.csv"))
+    me = None
+    if student and student.get("확인완료") is True:
+        me = pyeonggyun.student_avg(student.get("수능", {}))[0]
+    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results() + (me,), load_side("전형요소.csv"))
     today = date.today()
     doc = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -368,6 +381,7 @@ def main(argv=None):
 · 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
 · '자료집 표에 없음'은 최저학력기준이 없다는 뜻이 아닙니다. 해당 대학 모집요강으로 확인해야 합니다.<br>
 · 전년도 입결(참고)은 대입정보포털 어디가(www.adiga.kr)에 실린 2026학년도 입시 결과입니다. 2026학년도는 내신 9등급제·선택형 수능이어서 2028학년도(내신 5등급제·통합형 수능) 성적과 그대로 비교할 수 없습니다.<br>
+· 학생 평균백분위는 (국어 + 수학 + (통합사회 + 통합과학) ÷ 2) ÷ 3 이며, 학생 입력이 확인 완료일 때만 2026학년도 평균백분위와의 차이(학생 값 − 2026 값)를 보여 줍니다. 어디가 평균백분위가 국어·수학·탐구 평균과 같은 행에서만 차이를 냅니다. 차이는 합격 가능성을 뜻하지 않습니다.<br>
 · 입결은 대학·캠퍼스·모집시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행만 붙였습니다. 이름이 바뀐 곳은 상담에서 정한 2026학년도 이름으로 잇고 그 이름을 칸에 적었습니다. 이름이 같아도 선발 방법·모집인원이 달라졌을 수 있고, '이름이 같은 행 없음'은 입결이 없다는 뜻이 아닙니다. 환산점수는 대학마다 만점·환산식이 달라 대학끼리 비교할 수 없습니다.<br>
 · 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
 · 대학의 학과 개편·정원 조정 등으로 내용이 바뀔 수 있으므로 원서접수 전 반드시 해당 대학의 모집요강을 확인해야 합니다.</p></section>
