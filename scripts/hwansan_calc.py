@@ -1,6 +1,6 @@
 """정시 수능 환산점수 계산(시범) — 시행계획에 산출식이 모두 적힌 전형만 계산한다.
 
-- 식과 수치는 data/2028/수능환산식_시범.csv 의 `계산규칙`, 영어·한국사 등 등급별 점수는 data/2028/수능환산표_시범.csv 에서 읽는다. 이 파일에는 수치를 적지 않는다.
+- 식과 수치는 data/2028/수능환산식_시범.csv·수능환산식_확대.csv 의 `계산규칙`에서 읽는다. 등급별 점수는 시범 표는 수능환산표_시범.csv, 확대 표는 계산규칙의 `점수표`에 있다. 이 파일에는 수치를 적지 않는다.
 - `계산상태`가 '계산 가능'이 아닌 행은 계산하지 않고 상태와 사유만 보여 준다.
 - 결과는 모두 '전형시행계획 기준'이다. 모집요강이 나오면 다시 대조해야 한다.
 - 학생 파일의 "확인완료"가 true 가 아니면 계산하지 않는다. 성적구분이 실채점(성적표)이 아니면 결과는 참고다.
@@ -38,8 +38,74 @@ def D(x):
     return Decimal(str(x))
 
 
+def calc_group(rule, suneung):
+    """묶음형 계산규칙(수능환산식_확대.csv, 뜻은 build_hwansan_formula2.py 머리말)을 적용한다."""
+    ind, missing = rule["지표"], set()
+
+    def raw(area):
+        if area in rule["점수표"]:
+            g = (suneung.get(area) or {}).get("등급")
+            if g is None:
+                missing.add(f"{area} 등급")
+                return Decimal(0)
+            return D(rule["점수표"][area][int(g) - 1])
+        v = (suneung.get(area) or {}).get(ind)
+        if v is None:
+            missing.add(f"{area} {ind}")
+            return Decimal(0)
+        return D(v)
+
+    def value(area):
+        if area.startswith("탐구"):
+            a, b = raw("통합사회"), raw("통합과학")
+            if area == "탐구1":
+                return max(a, b), "통합사회" if a >= b else "통합과학"
+            return ((a + b) / 2, "탐구 2과목 평균") if area == "탐구평균" else (a + b, "탐구 2과목 합")
+        return raw(area), area
+
+    best = None
+    for name, terms in rule["유형"].items():
+        total, steps = Decimal(0), []
+        for term in terms:
+            vals = sorted((value(a) for a in term["후보"]), key=lambda x: -x[0])
+            part = Decimal(0)
+            for (v, label), k in zip(vals, term["곱"]):
+                part += v * D(k)
+                steps.append(f"{label} {v}" + (f" × {k}" if D(k) != 1 else ""))
+            if "상한" in term and part > D(term["상한"]):
+                part = D(term["상한"])
+                steps[-1] = f"{steps[-1]} → 상한 {term['상한']}"
+            total += part
+        text = " + ".join(steps)
+        if "배율" in rule:
+            a, b = rule["배율"]
+            text = f"({text}) × {a}" + (f"/{b}" if b != 1 else "")
+            total = total * D(a) / D(b)
+        if "상수" in rule:
+            total += D(rule["상수"])
+            text += f" + {rule['상수']}"
+        if "감점" in rule:
+            m = raw(rule["감점"])
+            total -= m
+            text += f" − {rule['감점']} 감점 {m}"
+        if "반올림" in rule:
+            total = total.quantize(Decimal(1).scaleb(-rule["반올림"]), rounding=ROUND_HALF_UP)
+        if best is None or total > best[0]:
+            best = (total, (f"{name}: " if name else "") + text)
+    if missing:
+        return None, "", [], sorted(missing)
+    extra = []
+    for label, area in rule.get("따로", []):
+        g = (suneung.get(area) or {}).get("등급")
+        extra.append((label, None if g is None else D(rule["점수표"][area][int(g) - 1])))
+    return best[0], best[1], extra, []
+
+
 def calc(rule, suneung, tables):
     """계산규칙 하나를 학생 수능 성적에 적용한다. (값, 과정 글, 따로 보여 줄 항목, 빠진 입력) 을 돌려준다."""
+    if "점수표" in rule:
+        return calc_group(rule, suneung)
+
     def value(area, ind):
         s = suneung.get(area) or {}
         if ind == "등급점수":
@@ -98,7 +164,7 @@ def fmt(x):
 
 def run(student, univ=None):
     tables, out = load("수능환산표_시범.csv"), []
-    for r in load("수능환산식_시범.csv"):
+    for r in load("수능환산식_시범.csv") + load("수능환산식_확대.csv"):
         if univ and univ not in r["대학명"]:
             continue
         row = {k: r[k] for k in ("대학명", "전형·표제(원문)", "적용범위(원문)", "단계", "계산상태", "상태 사유", "근거자료", "인쇄쪽", "비고")}
@@ -133,6 +199,29 @@ def selftest():
     top.update({"영어": {"등급": 1}, "한국사": {"등급": 1}})
     for key, rule in rules.items():
         check(f"만점 입력 {key[0]} {key[1][:14]} {key[2]}", calc(rule, top, tables)[0], rule["만점"])
+    # 3) 확대 표: 원문 산출 예시
+    more = {}
+    for r in load("수능환산식_확대.csv"):
+        if r["계산규칙"]:
+            key = (r["대학명"], r["전형·표제(원문)"], r["적용범위(원문)"], r["PDF쪽"])
+            assert key not in more, key
+            more[key] = json.loads(r["계산규칙"])
+
+    def pick(univ, scope):
+        hit = [v for k, v in more.items() if k[0] == univ and k[2].startswith(scope)]
+        assert len(hit) == 1, (univ, scope, len(hit))
+        return hit[0]
+
+    def st(kor, mat, eng, soc, sci, his=1):
+        return {"국어": {"백분위": kor}, "수학": {"백분위": mat}, "영어": {"등급": eng}, "통합사회": {"백분위": soc}, "통합과학": {"백분위": sci}, "한국사": {"등급": his}}
+
+    check("한국교원대 원문 예시 유형①(수학교육과)", calc(pick("한국교원대학교", "C그룹"), st(96, 100, 2, 100, 100), tables)[0], "391.9")
+    check("한국교원대 원문 예시 유형②(음악교육과)", calc(pick("한국교원대학교", "D그룹"), st(90, 75, 2, 98, 100), tables)[0], "245.35")
+    v, _, extra, _ = calc(pick("전주대학교", "전 모집단위"), st(80, 75, 4, 80, 75), tables)
+    check("전주대 원문 예시(한국사 가산점 10 포함)", v + extra[0][1], "963.2")
+    # 4) 확대 표: 만점 입력
+    for key, rule in more.items():
+        check(f"만점 입력 {key[0]} {key[2][:20]}", calc(rule, top, tables)[0], rule["만점"])
     return 0 if ok else 1
 
 
