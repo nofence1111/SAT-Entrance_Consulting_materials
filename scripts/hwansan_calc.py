@@ -110,7 +110,8 @@ def calc_group(rule, suneung):
         extra.append((f"다른 읽기({rule['다른읽기']['이름']} — 원문만으로 배제할 수 없음, 모집요강 확인)", alt))
     for label, area in rule.get("따로", []):
         g = (suneung.get(area) or {}).get("등급")
-        extra.append((label, None if g is None else D(rule["점수표"][area][int(g) - 1])))
+        v = None if g is None else rule["점수표"][area][int(g) - 1]
+        extra.append((label, None if g is None else f"{g}등급 값이 원문에 적혀 있지 않음" if v is None else D(v)))
     return best[0], best[1], extra, []
 
 
@@ -184,7 +185,7 @@ def run(student, univ=None):
         if r["계산상태"] == "계산 가능":
             rule = json.loads(r["계산규칙"])
             val, how, extra, missing = calc(rule, student["수능"], tables)
-            row.update(값=None if val is None else fmt(val), 만점=rule.get("만점"), 과정=how, 따로=[(a, None if b is None else fmt(b)) for a, b in extra], 빠진입력=missing)
+            row.update(값=None if val is None else fmt(val), 만점=rule.get("만점"), 과정=how, 따로=[(a, b if b is None or isinstance(b, str) else fmt(b)) for a, b in extra], 빠진입력=missing)
         out.append(row)
     return out
 
@@ -280,7 +281,7 @@ def main():
                     print(f"  {label}: {v}")
                     continue
                 print(f"  따로: {label} {v if v is not None else '입력값 없음'} (합산하지 않음)")
-        print(f"  근거: {r['근거자료']} 인쇄 {r['인쇄쪽'] or '-'}쪽" + (f"\n  비고: {r['비고']}" if r["비고"] else ""))
+        print(f"  근거: {r['근거자료']} " + ("(한글 파일이라 쪽 번호 없음, 위 표제로 찾음)" if ".hwp" in r["근거자료"] else f"인쇄 {r['인쇄쪽'] or '-'}쪽") + (f"\n  비고: {r['비고']}" if r["비고"] else ""))
     return 0
 
 

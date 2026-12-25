@@ -1,8 +1,8 @@
-"""정시 수능 환산식 확대 표(1·2차 묶음)를 만든다 → data/2028/수능환산식_확대.csv
+"""정시 수능 환산식 확대 표를 만든다 → data/2028/수능환산식_확대.csv
 
 시범 10개 대학 밖으로 넓힌 표다. 열과 `계산상태`의 뜻은 수능환산식_시범.csv(build_hwansan_formula.py)와 같다.
 1차 묶음은 시행계획 PDF에 곱셈 기호가 든 수능 산출식이 있는 대학, 2차 묶음은 산출 방법을 문장·예시로 적은 대학이다.
-2차 묶음에서 비율·배점만 있고 총점으로 만드는 방법이 없는 대학은 `식 불완전`으로 남긴다. 이 표에 없는 대학을 "식 없음"이라고 말하지 않는다.
+2차 묶음에서 비율·배점만 있고 총점으로 만드는 방법이 없는 대학은 `식 불완전`으로 남긴다. 3차 묶음은 한글(hwp·hwpx) 시행계획이며 build_hwansan_formula3.py 에 있다. 이 표에 없는 대학을 "식 없음"이라고 말하지 않는다.
 
 등급별 점수는 손으로 적지 않고 수능환산표_기계추출.csv 에서 대학·쪽·영역으로 찾아 넣는다(예수대만 문장으로 적혀 있어 근거구절로 대조).
 검증: 근거구절이 그 쪽 글자에 그대로 있는지 대조하고, 모든 영역 만점을 넣은 값이 원문 만점과 같은지 확인한다(python3 scripts/hwansan_calc.py --selftest).
@@ -542,11 +542,14 @@ def main():
                 note += " — 교과/수능성적 백분위 원점수(100점) 또는 면접평가 원점수(100점)에서 1호 1점~9호 9점 감점"
         nt = (f"적용 캠퍼스: {camp}. " if camp else "") + note
         rows.append([univ, adm, scope, "", full, ind, formula, state, why, json.dumps(rl, ensure_ascii=False) if rl else "", f.name, ", ".join(map(str, quotes)), prn, f"근거구절 {n}개 글자 대조 일치", nt])
+    from build_hwansan_formula3 import rows3
+    more, bad3 = rows3()
+    rows, bad = rows + more, bad + bad3
     with open(OUT / "수능환산식_확대.csv", "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(COLS)
         w.writerows(rows)
-    s = {"기준": "대학별 2028학년도 대학입학전형시행계획(1차수). 모집요강 발표 후 재대조 필요", "범위": "1차 묶음: 시행계획 PDF에 곱셈 기호가 든 수능 산출식이 있는 대학. 2차 묶음: 산출 방법을 문장·예시로 적은 대학(PDF). 여기 없는 대학은 아직 살펴보지 않은 것이며 '식 없음'이 아님",
+    s = {"기준": "대학별 2028학년도 대학입학전형시행계획(1차수). 모집요강 발표 후 재대조 필요", "범위": "1차 묶음: 시행계획 PDF에 곱셈 기호가 든 수능 산출식이 있는 대학. 2차 묶음: 산출 방법을 문장·예시로 적은 대학(PDF). 3차 묶음: 한글 파일 시행계획 대학(성균관대는 시범 표에 있음, 대신대·중앙승가대는 정시 수능 반영방법을 찾지 못해 행 없음). 여기 없는 대학은 아직 살펴보지 않은 것이며 '식 없음'이 아님",
          "행수": len(rows), "대학 수": len({r[0] for r in rows}), "계산상태": dict(Counter(r[7] for r in rows)), "계산 가능 행이 있는 대학": sorted({r[0] for r in rows if r[7] == OK}), "문제": bad}
     (OUT / "수능환산식_확대_검증.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(s, ensure_ascii=False, indent=1))
