@@ -1,0 +1,158 @@
+"""정시 수능 환산점수 계산(시범) — 시행계획에 산출식이 모두 적힌 전형만 계산한다.
+
+- 식과 수치는 data/2028/수능환산식_시범.csv 의 `계산규칙`, 영어·한국사 등 등급별 점수는 data/2028/수능환산표_시범.csv 에서 읽는다. 이 파일에는 수치를 적지 않는다.
+- `계산상태`가 '계산 가능'이 아닌 행은 계산하지 않고 상태와 사유만 보여 준다.
+- 결과는 모두 '전형시행계획 기준'이다. 모집요강이 나오면 다시 대조해야 한다.
+- 학생 파일의 "확인완료"가 true 가 아니면 계산하지 않는다. 성적구분이 실채점(성적표)이 아니면 결과는 참고다.
+
+사용법
+  python3 scripts/hwansan_calc.py --student students/<이름>.json [--univ 연세대학교]
+  python3 scripts/hwansan_calc.py --selftest      # 원문 산출 예시 재현, 만점 확인
+"""
+import argparse
+import csv
+import json
+import sys
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data/2028"
+G = [f"{i}등급" for i in range(1, 10)]
+
+
+def load(name):
+    with open(DATA / name, encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def grade_table(tables, cond):
+    """수능환산표_시범.csv 에서 조건에 맞는 등급표 한 행을 찾는다. 한 행이 아니면 멈춘다."""
+    hit = [r for r in tables if all(r[k] == v for k, v in cond.items())]
+    if len(hit) != 1:
+        raise ValueError(f"등급표를 한 행으로 찾지 못함: {cond} → {len(hit)}행")
+    return [Decimal(hit[0][g]) for g in G]
+
+
+def D(x):
+    return Decimal(str(x))
+
+
+def calc(rule, suneung, tables):
+    """계산규칙 하나를 학생 수능 성적에 적용한다. (값, 과정 글, 따로 보여 줄 항목, 빠진 입력) 을 돌려준다."""
+    def value(area, ind):
+        s = suneung.get(area) or {}
+        if ind == "등급점수":
+            g = s.get("등급")
+            if g is None:
+                return None
+            cond = rule["등급표"].get(area) or rule["등급표"]["*"]
+            return grade_table(tables, cond)[int(g) - 1]
+        v = s.get(ind)
+        return None if v is None else D(v)
+
+    missing, best = [], None
+    for name, terms in rule["유형"].items():
+        total, steps = Decimal(0), []
+        for area, ind, k in terms:
+            v = value(area, ind)
+            if v is None:
+                missing.append(f"{area} {ind if ind != '등급점수' else '등급'}")
+                continue
+            total += v * D(k)
+            steps.append(f"{area} {ind} {v}" + (f" × {k}" if D(k) != 1 else ""))
+        text = " + ".join(steps)
+        if "배율" in rule:
+            a, b = rule["배율"]
+            text = f"({text}) × {a}/{b}"
+            total = total * D(a) / D(b)
+        if "반올림" in rule:
+            total = total.quantize(Decimal(1).scaleb(-rule["반올림"]), rounding=ROUND_HALF_UP)
+        if best is None or total > best[0]:
+            best = (total, (f"{name}형: " if name else "") + text)
+    if missing:
+        return None, "", [], sorted(set(missing))
+    extra = []
+    for label, area, cond in rule.get("따로", []):
+        g = (suneung.get(area) or {}).get("등급")
+        extra.append((label, None if g is None else grade_table(tables, cond)[int(g) - 1]))
+    return best[0], best[1], extra, []
+
+
+def fmt(x):
+    """화면에 보일 때만 소수 넷째 자리까지로 줄인다(대학이 반올림 자리를 정한 식은 계산규칙의 '반올림'으로 이미 처리)."""
+    if x == x.to_integral():
+        return format(x.to_integral(), "f")
+    short = x.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return format(short, "f").rstrip("0").rstrip(".") + ("(소수 넷째 자리까지 표시)" if short != x else "")
+
+
+def run(student, univ=None):
+    tables, out = load("수능환산표_시범.csv"), []
+    for r in load("수능환산식_시범.csv"):
+        if univ and univ not in r["대학명"]:
+            continue
+        row = {k: r[k] for k in ("대학명", "전형·표제(원문)", "적용범위(원문)", "단계", "계산상태", "상태 사유", "근거자료", "인쇄쪽", "비고")}
+        if r["계산상태"] == "계산 가능":
+            rule = json.loads(r["계산규칙"])
+            val, how, extra, missing = calc(rule, student["수능"], tables)
+            row.update(값=None if val is None else fmt(val), 만점=rule.get("만점"), 과정=how, 따로=[(a, None if b is None else fmt(b)) for a, b in extra], 빠진입력=missing)
+        out.append(row)
+    return out
+
+
+def selftest():
+    tables = load("수능환산표_시범.csv")
+    rules = {(r["대학명"], r["적용범위(원문)"], r["단계"]): json.loads(r["계산규칙"]) for r in load("수능환산식_시범.csv") if r["계산규칙"]}
+    ok = True
+
+    def check(name, got, want):
+        nonlocal ok
+        good = got == D(want)
+        ok &= good
+        print(("일치 " if good else "불일치 ") + f"{name}: 계산 {got} / 기대 {want}")
+
+    # 1) 서강대 시행계획 33쪽 '5-6. 산출 예시'의 2유형(수능(지역균형)) — 원문 최종 점수 383.4
+    ex = {"국어": {"백분위": 94}, "수학": {"백분위": 96}, "통합사회": {"백분위": 93}, "통합과학": {"백분위": 98}, "영어": {"등급": 3}, "한국사": {"등급": 5}}
+    check("서강대 수능(지역균형) 원문 산출 예시", calc(rules[("서강대학교", "전 계열", "")], ex, tables)[0], "383.4")
+    # 2) 만점 확인: 표준점수 만점(국어·수학 200, 탐구 100: 연세대 원문의 '표준점수 200점', '표준점수 100점'), 백분위 100, 모든 영역 1등급
+    top = {a: {"표준점수": 200, "백분위": 100, "등급": 1} for a in ("국어", "수학")}
+    top.update({a: {"표준점수": 100, "백분위": 100, "등급": 1} for a in ("통합사회", "통합과학")})
+    top.update({"영어": {"등급": 1}, "한국사": {"등급": 1}})
+    for key, rule in rules.items():
+        check(f"만점 입력 {key[0]} {key[1][:14]} {key[2]}", calc(rule, top, tables)[0], rule["만점"])
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--student")
+    ap.add_argument("--univ")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    if not a.student:
+        ap.error("--student 또는 --selftest 가 필요합니다")
+    st = json.loads(Path(a.student).read_text(encoding="utf-8"))
+    if st.get("확인완료") is not True:
+        print("학생 입력이 확인되지 않았습니다(\"확인완료\": true 아님). 확인표로 확인을 받은 뒤 계산합니다.")
+        return 2
+    kind = (st["수능"].get("성적구분") or "")
+    print("기준: 2028학년도 전형시행계획(모집요강 확인 필요). 성적구분: " + (kind or "적혀 있지 않음") + ("" if kind.startswith("실채점") else " → 결과는 모두 참고"))
+    for r in run(st, a.univ):
+        head = f"[{r['대학명']}] {r['전형·표제(원문)']} | {r['적용범위(원문)']}" + (f" | {r['단계']}" if r["단계"] else "")
+        if r["계산상태"] != "계산 가능":
+            print(f"{head}\n  계산하지 않음 — {r['계산상태']}: {r['상태 사유']}")
+        elif r["빠진입력"]:
+            print(f"{head}\n  계산하지 않음 — 입력값 없음: {', '.join(r['빠진입력'])}")
+        else:
+            print(f"{head}\n  {r['값']} / 만점 {r['만점']}  ({r['과정']})")
+            for label, v in r["따로"]:
+                print(f"  따로: {label} {v if v is not None else '입력값 없음'} (합산하지 않음)")
+        print(f"  근거: {r['근거자료']} 인쇄 {r['인쇄쪽'] or '-'}쪽" + (f"\n  비고: {r['비고']}" if r["비고"] else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
