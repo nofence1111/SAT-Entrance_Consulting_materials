@@ -117,6 +117,8 @@ def compare(row, student):
                 items.append((t, "이수", f"{x.get('학년')}학년 {x.get('학기')}학기"))
             elif n in groups:
                 items.append((t, "교과 이름", f"학생부에 이 교과 과목 {len(groups[n])}개"))
+            elif re.search(r"이수|권장|과목|고려하여", t):      # 과목 이름이 아니라 안내 문장의 토막
+                items.append((t, "문장", ""))
             else:
                 items.append((t, "찾지 못함", ""))
         out.append((label, row[col], items))
@@ -151,6 +153,8 @@ def show_compare(r, student):
         if grp:
             lines.append(f"- [{label}] 교과 이름으로 적힌 항목: {', '.join(grp)}")
         lines.append(f"- [{label}] 이수 기록에서 같은 이름을 찾지 못함: {', '.join(miss) or '없음'}")
+        if any(k == "문장" for _, k, _ in items):
+            lines.append(f"- [{label}] 과목 이름이 아닌 안내 문장이 들어 있어 그 부분은 대조하지 않음 — 위 원문 글을 읽고 따질 것")
     return lines
 
 
