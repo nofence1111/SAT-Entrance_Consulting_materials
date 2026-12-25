@@ -7,6 +7,7 @@
 
 사용법
   python3 scripts/hwansan_calc.py --student students/<이름>.json [--univ 연세대학교]
+  python3 scripts/hwansan_calc.py --rows --univ 상지대학교   # 결과 화면 목록 파일의 "환산식"에 적을 전형·적용범위 이름 보기
   python3 scripts/hwansan_calc.py --selftest      # 원문 산출 예시 재현, 만점 확인
 """
 import argparse
@@ -176,18 +177,36 @@ def fmt(x):
     return format(short, "f").rstrip("0").rstrip(".") + ("(소수 넷째 자리까지 표시)" if short != x else "")
 
 
+def rows_all():
+    return load("수능환산식_시범.csv") + load("수능환산식_확대.csv")
+
+
+def row_result(r, suneung, tables):
+    """환산식 표의 한 행을 학생 성적으로 계산한 결과. '계산 가능'이 아니면 상태와 사유만 담는다."""
+    row = {k: r[k] for k in ("대학명", "전형·표제(원문)", "적용범위(원문)", "단계", "계산상태", "상태 사유", "근거자료", "인쇄쪽", "비고")}
+    if r["계산상태"] == "계산 가능":
+        rule = json.loads(r["계산규칙"])
+        val, how, extra, missing = calc(rule, suneung, tables)
+        row.update(값=None if val is None else fmt(val), 만점=rule.get("만점"), 과정=how, 따로=[(a, b if b is None or isinstance(b, str) else fmt(b)) for a, b in extra], 빠진입력=missing)
+    return row
+
+
 def run(student, univ=None):
-    tables, out = load("수능환산표_시범.csv"), []
-    for r in load("수능환산식_시범.csv") + load("수능환산식_확대.csv"):
-        if univ and univ not in r["대학명"]:
-            continue
-        row = {k: r[k] for k in ("대학명", "전형·표제(원문)", "적용범위(원문)", "단계", "계산상태", "상태 사유", "근거자료", "인쇄쪽", "비고")}
-        if r["계산상태"] == "계산 가능":
-            rule = json.loads(r["계산규칙"])
-            val, how, extra, missing = calc(rule, student["수능"], tables)
-            row.update(값=None if val is None else fmt(val), 만점=rule.get("만점"), 과정=how, 따로=[(a, b if b is None or isinstance(b, str) else fmt(b)) for a, b in extra], 빠진입력=missing)
-        out.append(row)
-    return out
+    tables = load("수능환산표_시범.csv")
+    return [row_result(r, student["수능"], tables) for r in rows_all() if not univ or univ in r["대학명"]]
+
+
+LINK_KEYS = {"전형·표제": "전형·표제(원문)", "적용범위": "적용범위(원문)", "단계": "단계", "PDF쪽": "PDF쪽"}
+
+
+def find_link(rows, univ, link):
+    """목록 파일의 "환산식" 하나에 맞는 행을 찾는다. 같은 대학에서 적은 이름이 모두 똑같은 행이 하나일 때만 돌려주고, 아니면 멈춘다."""
+    if not link.get("전형·표제") or not link.get("적용범위") or set(link) - set(LINK_KEYS):
+        raise ValueError(f"{univ}: \"환산식\"에는 전형·표제와 적용범위가 있어야 하고 {list(LINK_KEYS)} 밖의 이름은 쓸 수 없음: {link}")
+    hit = [r for r in rows if r["대학명"] == univ and all(r[LINK_KEYS[k]] == v for k, v in link.items())]
+    if len(hit) != 1:
+        raise ValueError(f"{univ}: \"환산식\"에 맞는 행이 {len(hit)}개(하나여야 함, --rows 의 이름을 그대로 적을 것): {link}")
+    return hit[0]
 
 
 def selftest():
@@ -256,8 +275,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--student")
     ap.add_argument("--univ")
+    ap.add_argument("--rows", action="store_true", help="환산식 표의 행 이름을 목록 파일에 적을 형식으로 보여 준다(--univ 필요)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
+    if a.rows:
+        if not a.univ:
+            ap.error("--rows 에는 --univ 가 필요합니다")
+        rows = [r for r in rows_all() if a.univ in r["대학명"]]
+        for r in rows:
+            link = {k: r[c] for k, c in LINK_KEYS.items() if k in ("전형·표제", "적용범위") or (k == "단계" and r[c])}
+            if sum(x["대학명"] == r["대학명"] and all(x[LINK_KEYS[k]] == v for k, v in link.items()) for x in rows) > 1:
+                link["PDF쪽"] = r["PDF쪽"]
+            print(f"{r['대학명']} [{r['계산상태']}] {json.dumps(link, ensure_ascii=False)}" + (f"\n  비고: {r['비고']}" if r["비고"] else ""))
+        print(f"{len(rows)}행" + ("" if rows else " — 아직 옮기지 않은 대학(식이 없다는 뜻이 아님)"))
+        return 0
     if a.selftest:
         return selftest()
     if not a.student:

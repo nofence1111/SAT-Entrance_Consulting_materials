@@ -9,7 +9,8 @@
 목록 파일 형식:
   {"제목": "…", "항목": [{"대학명": "…", "캠퍼스": "본교", "모집시기": "수시", "정원구분": "정원내", "전형명": "…", "모집단위": "…",
                           "최저판정": "충족|미충족|확인 필요", "판정근거": "국2+수2+영2=6", "메모": "…",
-                          "전년도입결": {"학과명": "2026학년도 이름", "전형명": "2026학년도 이름"}}]}   ← 이름이 바뀐 경우에만(선택)
+                          "전년도입결": {"학과명": "2026학년도 이름", "전형명": "2026학년도 이름"},      ← 이름이 바뀐 경우에만(선택)
+                          "환산식": {"전형·표제": "…", "적용범위": "…"}}]}      ← 정시만(선택). hwansan_calc.py --rows 의 이름 그대로. 단계별이면 목록으로 여러 개
 
 모든 값은 data/2028 의 CSV(자료집 4-1·4-2·4-4 변환본)에서 그대로 가져온다. 추정값은 만들지 않는다.
 '전년도 입결(참고)' 칸은 data/입결 의 어디가 2026학년도 결과에서 이름이 정확히 같은 행이 하나일 때만 붙인다.
@@ -30,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import query  # noqa: E402
 import pyeonggyun
 import bowan
+import hwansan_calc
 import naesin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -138,6 +140,70 @@ def result_cell(r, results, link=None):
     return tag("ref", "참고 2026") + "<br>" + "<br>".join(parts) + named
 
 
+class Hwansan:
+    """'환산점수' 칸. 식과 계산은 hwansan_calc.py 의 것을 그대로 쓴다.
+
+    환산식 표의 적용범위는 '인문계열', '공과대학'처럼 묶음 이름이라 모집단위를 자동으로 잇지 않는다.
+    목록 파일의 "환산식"으로 원문을 확인해 이은 행만 계산하고, 이은 적용범위를 화면에 밝힌다.
+    """
+
+    def __init__(self, student):
+        self.rows, self.tables = hwansan_calc.rows_all(), hwansan_calc.load("수능환산표_시범.csv")
+        self.su = (student or {}).get("수능") if (student or {}).get("확인완료") is True else None
+        self.real = ((self.su or {}).get("성적구분") or "").startswith("실채점")
+
+    def links(self, univ, link):
+        return [hwansan_calc.find_link(self.rows, univ, x) for x in ([link] if isinstance(link, dict) else link or [])]
+
+    def one(self, r):
+        x = hwansan_calc.row_result(r, self.su or {}, self.tables) if self.su or r["계산상태"] != "계산 가능" else {**r, "값": None}
+        src = f'{x["근거자료"]} ' + ("(한글 파일, 쪽 번호 없음)" if ".hwp" in x["근거자료"] else f'인쇄 {x["인쇄쪽"] or "–"}쪽')
+        step = f'<b>{e(x["단계"])}</b> ' if x["단계"] else ""
+        out, how = "", ""
+        if x["계산상태"] != "계산 가능":
+            out = f'{step}{tag("none", "계산하지 않음")}<div>{e(x["계산상태"])}: {e(x["상태 사유"])}</div>'
+        elif not self.su:
+            out = f'{step}<span class="muted">학생 성적 확인 전 — 계산하지 않음</span>'
+        elif x["빠진입력"]:
+            out = f'{step}<span class="muted">계산하지 않음 — 입력값 없음: {e(", ".join(x["빠진입력"]))}</span>'
+        else:
+            why = ([] if self.real else ["실채점 아님"]) + (["풀이 포함"] if x["상태 사유"] else [])
+            kind = ("ref", "참고 — " + "·".join(why)) if why else ("ok", "시행계획 기준")
+            out = f'{step}{tag(*kind)}<div class="score1"><b>{e(x["값"])}</b> / {e(x["만점"] if x["만점"] is not None else "만점은 원문에 없음")}</div>'
+            for label, v in x["따로"]:
+                other = label.startswith("다른 읽기")
+                out += f'<div class="muted">{"" if other else "따로: "}{e(label)} <b>{e("입력값 없음" if v is None else v)}</b>{"" if other else " (합산하지 않음)"}</div>'
+            how = f'<div>계산: {e(x["과정"])}</div>' + (f'<div>풀이: {e(x["상태 사유"])}</div>' if x["상태 사유"] else "")
+        scope = x["적용범위(원문)"]
+        long = len(scope) > 45            # 긴 묶음 이름은 앞부분만 보이고 전체는 펼친 칸에 싣는다
+        out += f'<div class="muted">적용범위: {e(scope[:45] + "… (전체는 아래)" if long else scope)}</div>'
+        how += f'<div>적용범위(전체): {e(scope)}</div>' if long else ""
+        return out + f'<details class="must"><summary>유의 사항·근거 (꼭 확인)</summary>{how}' + (f'<div>비고: {e(x["비고"])}</div>' if x["비고"] else "") + f'<div>근거: {e(src)}, {e(x["전형·표제(원문)"])}</div></details>'
+
+    def cell(self, r, link, ratio_rows):
+        if not r["모집시기"].startswith("정시"):
+            return '<span class="muted">–</span>'
+        if link:
+            return "<hr>".join(self.one(x) for x in self.links(r["대학명"], link))
+        if ratio_rows and not any(x["비율_수능"] for x in ratio_rows):
+            return '<span class="muted">전형요소 표에 수능 없음</span>'
+        mine = [x for x in self.rows if x["대학명"] == r["대학명"]]
+        if not mine:
+            return tag("none", "아직 옮기지 않음") + ' <span class="muted">모집요강 확인</span>'
+        if all(x["계산상태"] != "계산 가능" for x in mine):
+            why = "".join(f'<div>{e(x["적용범위(원문)"])} — {e(x["계산상태"])}: {e(x["상태 사유"])}</div>' for x in mine)
+            return tag("none", "계산하지 않음") + f'<div>{e(" / ".join(dict.fromkeys(x["계산상태"] for x in mine)))}</div><details class="must"><summary>사유 보기</summary>{why}</details>'
+        return '<span class="muted">미연결 — 대화에서 이 전형·모집단위의 식을 확인한 뒤 계산</span>'
+
+
+def scope_warning(r, x):
+    """이은 식의 적용범위 글에 모집단위 이름이 그대로 없거나 '제외' 글과 함께 있으면, 사람이 다시 보도록 알리는 글."""
+    unit, scope = norm(re.sub(r"\(.*", "", r["모집단위"])), norm(x["적용범위(원문)"])
+    if any(unit in g and "제외" in g for g in re.findall(r"\(([^()]*)\)", scope)):
+        return "적용범위의 '제외' 글 안에 이 모집단위 이름이 있음 — 잘못 이은 것일 수 있음"
+    return "" if unit in scope else "적용범위에 모집단위 이름이 그대로 적혀 있지 않음 — 원문에서 계열·대학 소속을 확인했는지 볼 것"
+
+
 def e(s):
     return html.escape(str(s if s is not None else ""))
 
@@ -214,7 +280,7 @@ def student_block(s):
     return out
 
 
-def build_rows(rows, picks, mins, sns, results, ratios):
+def build_rows(rows, picks, mins, sns, results, ratios, hs):
     out, last = [], None
     label = {"수시": "수시모집 (최대 6회 지원)", "정시(가)": "정시 가군 (1회)", "정시(나)": "정시 나군 (1회)", "정시(다)": "정시 다군 (1회)"}
     for i, r in enumerate(rows):
@@ -222,7 +288,7 @@ def build_rows(rows, picks, mins, sns, results, ratios):
         if r["모집시기"] != last:  # 모집시기(군)별로 묶어 비교하기 쉽게 한다
             last = r["모집시기"]
             n = sum(1 for x in rows if x["모집시기"] == last)
-            out.append(f'<tr class="grp {GCLS.get(last, '')}"><td colspan="10">{e(label.get(last, last))} · {n}건</td></tr>')
+            out.append(f'<tr class="grp {GCLS.get(last, '')}"><td colspan="11">{e(label.get(last, last))} · {n}건</td></tr>')
         m, s = side_rows(mins, r), side_rows(sns, r)
         rt = side_rows(ratios, r)
         if rt:
@@ -263,7 +329,7 @@ def build_rows(rows, picks, mins, sns, results, ratios):
         memo = f'<div class="memo">{e(p["메모"])}</div>' if p.get("메모") else ""
         out.append(f'<tr><td><b>{uni}</b><div class="muted">{e(r["지역"])}</div></td><td>{e(r["모집단위"])}{memo}</td>'
                    f'<td><span class="tag t {GCLS.get(r["모집시기"], '')}">{e(r["모집시기"])}</span></td><td>{adm}<div class="muted">{e(r["전형유형"])}</div>{rtxt}</td>'
-                   f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="res">{result_cell(r, results, p.get("전년도입결"))}</td><td class="src">{e(src)}</td></tr>')
+                   f'<td class="num">{e(cnt)}</td><td>{mtxt}</td><td>{jtxt}</td><td>{stxt}</td><td class="res hs">{hs.cell(r, p.get("환산식"), rt)}</td><td class="res">{result_cell(r, results, p.get("전년도입결"))}</td><td class="src">{e(src)}</td></tr>')
     return "\n".join(out)
 
 
@@ -287,7 +353,7 @@ table.score th,table.score td{border-bottom:1px solid var(--line);border-right:1
 table.score tr>*:last-child{border-right:0}table.score tr:last-child>*{border-bottom:0}
 table.score th{background:#f7f9fc;font-weight:600;font-size:12.5px;color:var(--sub)}table.score td{font-weight:600}td.na{color:var(--faint);font-weight:400}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px}
-table.list{min-width:1300px}td.res{font-size:12.5px;min-width:170px}.ratio{margin-top:5px;font-size:12.5px;min-width:150px}
+table.list{min-width:1500px}td.hs{min-width:210px;max-width:300px}td.hs hr{border:0;border-top:1px dashed var(--line);margin:8px 0}.score1{font-size:13px;margin:3px 0}.score1 b{font-size:17px;letter-spacing:-.02em}td.res{font-size:12.5px;min-width:170px}.ratio{margin-top:5px;font-size:12.5px;min-width:150px}
 table.list th{position:sticky;top:0;z-index:1;background:#f7f9fc;border-bottom:1px solid var(--line);padding:11px 12px;text-align:left;font-size:12.5px;font-weight:600;color:var(--sub);white-space:nowrap}
 table.list td{border-bottom:1px solid #eff2f6;padding:12px;vertical-align:top}table.list td:first-child{white-space:nowrap}
 table.list td:nth-child(2){min-width:170px}table.list td.src{white-space:normal;min-width:120px}
@@ -322,6 +388,8 @@ JS = """
 var q=document.getElementById('q'),rows=[].slice.call(document.querySelectorAll('#list tbody tr:not(.grp)')),c=document.getElementById('cnt');
 function f(){var t=q.value.trim().split(/\\s+/).filter(Boolean),n=0;rows.forEach(function(r){var s=r.textContent,ok=t.every(function(x){return s.indexOf(x)>=0});r.style.display=ok?'':'none';if(ok)n++});c.textContent=n}
 q.addEventListener('input',f);
+var od=[];window.addEventListener('beforeprint',function(){od=[].slice.call(document.querySelectorAll('details:not([open])'));od.forEach(function(d){d.open=true})});
+window.addEventListener('afterprint',function(){od.forEach(function(d){d.open=false})});
 """
 
 
@@ -388,6 +456,24 @@ def main(argv=None):
         summary = f"수시 {c['수시']}/6 · 가군 {c['정시(가)']}/1 · 나군 {c['정시(나)']}/1 · 다군 {c['정시(다)']}/1"
         warn = f'<p class="line">{e(summary)}</p>' + "".join(f'<div class="warnbox">{e(m)}</div>' for m in msgs)
 
+    hs, bad_links = Hwansan(student), []
+    for r, p_ in zip(rows, picks or []):
+        if not p_.get("환산식"):
+            continue
+        if not r["모집시기"].startswith("정시"):
+            bad_links.append(f"{r['대학명']} {r['모집단위']}: 수시 항목에는 \"환산식\"을 적지 않음")
+            continue
+        try:
+            for x in hs.links(r["대학명"], p_["환산식"]):
+                w = scope_warning(r, x)
+                if w:
+                    print(f"확인 [{r['대학명']} {r['전형명']} {r['모집단위']}] {w}\n     적용범위: {x['적용범위(원문)']}")
+        except ValueError as err:
+            bad_links.append(str(err))
+    if bad_links:
+        print("환산식 연결에 문제가 있어 중단합니다:\n  - " + "\n  - ".join(bad_links))
+        return 1
+
     me = None
     if student and student.get("확인완료") is True:
         me = pyeonggyun.student_avg(student.get("수능", {}))[0]
@@ -397,7 +483,7 @@ def main(argv=None):
         plan_legend = f"<span>{tag('adv', '일반 조언')} 근거 자료가 없는 일반적인 조언</span>"
         plan_fine = ("· 학생부 보완 추천의 '확정'은 공식 자료의 요건을 학생 자료로 직접 따진 것, '참고'는 대학·교육청 배포 자료나 학생부 글(세특·창체·행특)을 읽고 해석한 것, "
                      "'일반 조언'은 근거 자료가 없는 조언입니다. 권장과목은 필수 이수 기준이 아니며, 추천을 따른다고 합격이 보장되지 않습니다. 과목 개설·수강 가능 여부는 학교에 확인해야 합니다.<br>\n")
-    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results() + (me,), load_side("전형요소.csv"))
+    body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results() + (me,), load_side("전형요소.csv"), hs)
     today = date.today()
     doc = f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -405,14 +491,14 @@ def main(argv=None):
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>{CSS}</style></head><body><div class="wrap">
 <h1>2028학년도 대입 상담 결과{(' — ' + e(title)) if title else ''}</h1>
-<div class="sub">작성일 {today.year}. {today.month}. {today.day}. · 자료: 대교협 「2028학년도 대학입학전형시행계획 주요사항」 4-1·4-2·4-4 (자료 기준일 2026. 10. 20.)</div>
+<div class="sub">작성일 {today.year}. {today.month}. {today.day}. · 자료: 대교협 「2028학년도 대학입학전형시행계획 주요사항」 4-1·4-2·4-4 (자료 기준일 2026. 10. 20.), 환산점수는 대학별 전형시행계획</div>
 <section><h2><span class="n">1</span>입력 — 학생 성적</h2>{student_block(student)}</section>
 <section><h2><span class="n">2</span>결과 — 대학·전형</h2>
 {warn}
 <div class="bar"><input id="q" type="search" placeholder="표 안에서 찾기 (예: 경영 서울)" aria-label="표 안에서 찾기">
 <span class="muted"><b id="cnt">{len(rows)}</b>건 표시{f' (전체 {total:,}건 중 앞 {MAX_ROWS}건 — 조건을 좁히세요)' if cut else ''}</span>
 <button type="button" onclick="window.print()">인쇄 / PDF 저장</button></div>
-<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형 · 전형요소(%)</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>전년도 입결(참고)</th><th>근거(인쇄 쪽)</th></tr></thead>
+<div class="tablewrap"><table class="list" id="list"><thead><tr><th>대학</th><th>모집단위</th><th>시기</th><th>전형 · 전형요소(%)</th><th>모집인원</th><th>수능 최저학력기준</th><th>최저 충족</th><th>정시 수능 반영</th><th>환산점수(수능)</th><th>전년도 입결(참고)</th><th>근거(인쇄 쪽)</th></tr></thead>
 <tbody>
 {body}
 </tbody></table></div></section>
@@ -420,11 +506,12 @@ def main(argv=None):
 <div class="legend"><span>{tag('ok', '확정')} 공식 자료의 값으로 계산·확인</span><span>{tag('ref', '참고')} 전년도 입결 등에 기반한 추정</span><span>{tag('none', '자료집 표에 없음')} 추정하지 않음 — 모집요강 확인</span>{plan_legend}</div>
 <p class="fine">· 모집인원·수능 최저학력기준·수능 반영방법은 자료집 원문에서 옮긴 값입니다. 세부내용의 띄어쓰기는 원문과 다를 수 있습니다.<br>
 · 전형요소(%)는 자료집 4-2의 값입니다. '1단계(300%)'는 모집인원의 3배수를 1단계에서 선발한다는 뜻이고, '서류'는 학교생활기록부·실기/실적 증명서 등, '기타'는 체력검정·인적성검사 등입니다(원문 일러두기).<br>
-· 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
+· 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 합격 가능성을 계산하지 않습니다.<br>
+· 환산점수(수능)는 대학별 2028학년도 전형시행계획의 식으로 계산한 값이며 모집요강이 나오면 다시 확인해야 합니다. '시행계획 기준'은 원문 식을 그대로 쓴 것, '참고 — 풀이 포함'은 원문에 직접 적히지 않은 부분을 풀이한 것입니다(풀이 내용은 '유의 사항·근거'에 있음). 수능 부분의 점수일 뿐이며 실기·면접·학생부 점수, 학교폭력 조치사항 감점, 직업탐구는 넣지 않았습니다. '따로'로 적은 한국사 점수는 합산하지 않은 값입니다. 대학마다 만점이 달라 대학끼리 비교할 수 없고, 2026학년도 환산점수 입결과도 견줄 수 없습니다. '계산하지 않음'과 '아직 옮기지 않음'은 식이 없다는 뜻이 아닙니다.<br>
 · '자료집 표에 없음'은 최저학력기준이 없다는 뜻이 아닙니다. 해당 대학 모집요강으로 확인해야 합니다.<br>
 · 전년도 입결(참고)은 대입정보포털 어디가(www.adiga.kr)에 실린 2026학년도 입시 결과입니다. 2026학년도는 내신 9등급제·선택형 수능이어서 2028학년도(내신 5등급제·통합형 수능) 성적과 그대로 비교할 수 없습니다.<br>
 · 학생 평균백분위는 (국어 + 수학 + (통합사회 + 통합과학) ÷ 2) ÷ 3 이며, 학생 입력이 확인 완료일 때만 2026학년도 평균백분위와의 차이(학생 값 − 2026 값)를 보여 줍니다. 어디가 평균백분위가 국어·수학·탐구 평균과 같은 행에서만 차이를 냅니다. 차이는 합격 가능성을 뜻하지 않습니다.<br>
-· 입결은 대학·캠퍼스·모집시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행만 붙였습니다. 이름이 바뀐 곳은 상담에서 정한 2026학년도 이름으로 잇고 그 이름을 칸에 적었습니다. 이름이 같아도 선발 방법·모집인원이 달라졌을 수 있고, '이름이 같은 행 없음'은 입결이 없다는 뜻이 아닙니다. 환산점수는 대학마다 만점·환산식이 달라 대학끼리 비교할 수 없습니다.<br>
+· 입결은 대학·캠퍼스·모집시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행만 붙였습니다. 이름이 바뀐 곳은 상담에서 정한 2026학년도 이름으로 잇고 그 이름을 칸에 적었습니다. 이름이 같아도 선발 방법·모집인원이 달라졌을 수 있고, '이름이 같은 행 없음'은 입결이 없다는 뜻이 아닙니다. 입결의 환산점수도 대학마다 만점·환산식이 달라 대학끼리 비교할 수 없습니다.<br>
 {plan_fine}· 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
 · 대학의 학과 개편·정원 조정 등으로 내용이 바뀔 수 있으므로 원서접수 전 반드시 해당 대학의 모집요강을 확인해야 합니다.</p></section>
 </div><script>{JS}</script></body></html>"""
