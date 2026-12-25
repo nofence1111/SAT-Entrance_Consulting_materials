@@ -73,6 +73,15 @@ def calc(rule, suneung, tables):
     if missing:
         return None, "", [], sorted(set(missing))
     extra = []
+    if "다른읽기_배율뒤" in rule:      # 원문만으로 배제할 수 없는 다른 읽기: 등급 감점을 배율을 곱한 뒤에 뺀다
+        area = rule["다른읽기_배율뒤"]
+        d = value(area, "등급점수")
+        a, b = rule["배율"]
+        if d != 0:
+            alt = best[0] + d * D(a) / D(b) - d      # 지금 값은 (… − d)×a/b. 다른 읽기는 (…)×a/b − d
+            extra.append((f"다른 읽기({area} 감점 {d}을 배율 뒤에 뺌 — 원문만으로 배제할 수 없음, 모집요강 확인)", alt))
+        else:
+            extra.append((f"다른 읽기({area} 감점을 배율 뒤에 뺌)도 {area} 감점이 0이라 같은 값", best[0]))
     for label, area, cond in rule.get("따로", []):
         g = (suneung.get(area) or {}).get("등급")
         extra.append((label, None if g is None else grade_table(tables, cond)[int(g) - 1]))
@@ -152,6 +161,9 @@ def main():
         else:
             print(f"{head}\n  {r['값']} / 만점 {r['만점']}  ({r['과정']})")
             for label, v in r["따로"]:
+                if label.startswith("다른 읽기"):
+                    print(f"  {label}: {v}")
+                    continue
                 print(f"  따로: {label} {v if v is not None else '입력값 없음'} (합산하지 않음)")
         print(f"  근거: {r['근거자료']} 인쇄 {r['인쇄쪽'] or '-'}쪽" + (f"\n  비고: {r['비고']}" if r["비고"] else ""))
     return 0
