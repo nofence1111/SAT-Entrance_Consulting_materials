@@ -63,15 +63,26 @@ def calc_group(rule, suneung):
             return ((a + b) / 2, "탐구 2과목 평균") if area == "탐구평균" else (a + b, "탐구 2과목 합")
         return raw(area), area
 
+    def pick(term):
+        """후보를 점수가 높은 순으로 놓는다. 가중(탐구 가산 등)이 있으면 곱한 뒤 점수로, '선택'이 가중전이면 곱하기 전 점수로 고른다."""
+        w, out = term.get("가중", {}), []
+        for a in term["후보"]:
+            v, label = value(a)
+            out.append((v, v * D(w[a]), f"{label} {v} × {w[a]}") if a in w else (v, v, f"{label} {v}"))
+        out.sort(key=lambda x: -(x[0] if term.get("선택") == "가중전" else x[1]))
+        return [(x[1], x[2]) for x in out]
+
+    if "다른읽기" in rule:
+        alt = calc_group({**{k: v for k, v in rule.items() if k not in ("다른읽기", "따로")}, "유형": rule["다른읽기"]["유형"]}, suneung)[0]
     best = None
     for name, terms in rule["유형"].items():
         total, steps = Decimal(0), []
         for term in terms:
-            vals = sorted((value(a) for a in term["후보"]), key=lambda x: -x[0])
+            vals = pick(term)
             part = Decimal(0)
             for (v, label), k in zip(vals, term["곱"]):
                 part += v * D(k)
-                steps.append(f"{label} {v}" + (f" × {k}" if D(k) != 1 else ""))
+                steps.append(label + (f" × {k}" if D(k) != 1 else ""))
             if "상한" in term and part > D(term["상한"]):
                 part = D(term["상한"])
                 steps[-1] = f"{steps[-1]} → 상한 {term['상한']}"
@@ -95,6 +106,8 @@ def calc_group(rule, suneung):
     if missing:
         return None, "", [], sorted(missing)
     extra = []
+    if "다른읽기" in rule:
+        extra.append((f"다른 읽기({rule['다른읽기']['이름']} — 원문만으로 배제할 수 없음, 모집요강 확인)", alt))
     for label, area in rule.get("따로", []):
         g = (suneung.get(area) or {}).get("등급")
         extra.append((label, None if g is None else D(rule["점수표"][area][int(g) - 1])))
@@ -219,8 +232,21 @@ def selftest():
     check("한국교원대 원문 예시 유형②(음악교육과)", calc(pick("한국교원대학교", "D그룹"), st(90, 75, 2, 98, 100), tables)[0], "245.35")
     v, _, extra, _ = calc(pick("전주대학교", "전 모집단위"), st(80, 75, 4, 80, 75), tables)
     check("전주대 원문 예시(한국사 가산점 10 포함)", v + extra[0][1], "963.2")
+    a = st(90, 88, 1, 86, 60)
+    check("상명대(서울) 원문 예시 자유전공(예체능계열)", calc(pick("상명대학교", "인문계열 전 모집단위"), a, tables)[0], "929.3")
+    check("상명대(서울) 원문 예시 애니메이션전공", calc(pick("상명대학교", "자연계열 전 모집단위"), st(88, 90, 1, 60, 86), tables)[0], "929.3")
+    v, _, extra, _ = calc(pick("상명대학교", "인문계열 전 모집단위"), st(90, 88, 1, 86, 88), tables)
+    check("상명대(서울) 다른 읽기 손 계산(가산 뒤 90.3 / 가산 전 선택 88)", v - extra[0][1], "2.3")
+    more_sm = [v for k, v in more.items() if k[0] == "상명대학교" and k[2] == "자연계열"]
+    assert len(more_sm) == 1
+    check("상명대(천안) 원문 예시 자연계열", calc(more_sm[0], st(75, 75, 4, 60, 85, 3), tables)[0], "855.6")
+    b = {"국어": {"표준점수": 130}, "수학": {"표준점수": 120}, "영어": {"등급": 3}, "통합사회": {"표준점수": 65}, "통합과학": {"표준점수": 60}, "한국사": {"등급": 1}}
+    for scope, want in (("일반전형 해당학과", "570"), ("일반전형 약학과", "558"), ("실기특별전형", "325")):
+        check(f"경성대 원문 예시 {scope}", calc(pick("경성대학교", scope), b, tables)[0], want)
     # 4) 확대 표: 만점 입력
     for key, rule in more.items():
+        if rule["만점"] is None:            # 원문에 만점이 없는 대학
+            continue
         check(f"만점 입력 {key[0]} {key[2][:20]}", calc(rule, top, tables)[0], rule["만점"])
     return 0 if ok else 1
 
@@ -248,7 +274,7 @@ def main():
         elif r["빠진입력"]:
             print(f"{head}\n  계산하지 않음 — 입력값 없음: {', '.join(r['빠진입력'])}")
         else:
-            print(f"{head}\n  {r['값']} / 만점 {r['만점']}  ({r['과정']})")
+            print(f"{head}\n  {r['값']} / 만점 {r['만점'] or '원문에 없음'}  ({r['과정']})")
             for label, v in r["따로"]:
                 if label.startswith("다른 읽기"):
                     print(f"  {label}: {v}")
