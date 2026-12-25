@@ -10,6 +10,7 @@
   pdfplumber 로 읽은 표 칸 9개와 같으면 `읽은방법`에 '글자 줄·표 칸 모두 일치'로 적는다.
 - `영역추정`은 행 라벨·머리줄, 없으면 머리줄 바로 위 한 줄에 '영어'·'한국사' 중 하나만 있을 때만 적는다. 비어 있으면 문맥을 읽고 판단한다.
 - 값은 원문 표기 그대로다. 풀이·계산하지 않는다. 전형시행계획 기준이므로 모집요강이 나오면 다시 대조해야 한다.
+- 등급에 배정하지 못한 행은 apply_hwansan_picture.py 가 그림으로 읽은 결과로 채운다.
 - 스캔본·hwp·hwpx 와, 이 방법으로 표를 찾지 못한 대학은 수능환산표_기계추출_검증.json 의 목록에 남긴다.
 
 사용법: python3 scripts/build_hwansan_auto.py
@@ -151,7 +152,8 @@ def main():
     (OUT / "수능환산표_기계추출_검증.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in summary.items() if k != "처리하지 못한 파일"}, ensure_ascii=False, indent=1))
     print({k: len(v) for k, v in summary["처리하지 못한 파일"].items()})
-    return 0
+    import apply_hwansan_picture                       # 등급에 배정하지 못한 행을 그림으로 읽은 결과로 채운다
+    return apply_hwansan_picture.main()
 
 
 if __name__ == "__main__":
