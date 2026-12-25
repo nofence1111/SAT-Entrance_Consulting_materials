@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import query  # noqa: E402
 import pyeonggyun
+import bowan
 import naesin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,6 +147,29 @@ GCLS = {"수시": "g0", "정시(가)": "g1", "정시(나)": "g2", "정시(다)":
 
 def tag(kind, text):
     return f'<span class="tag {kind}">{e(text)}</span>'
+
+
+def plan_block(plan):
+    """'학생부 보완 추천' 칸. 추천은 대상(대학·전형)별로 묶고, 구분(확정·참고·일반 조언)을 꼬리표로 붙인다."""
+    groups = {}
+    for it in plan.get("추천", []):
+        groups.setdefault(it["대상"], []).append(it)
+    cls = {"확정": "ok", "참고": "ref", "일반 조언": "adv"}
+    out = ""
+    for target, items in groups.items():
+        out += f'<div class="plan"><h3>{e(target)}</h3><ul>'
+        for it in sorted(items, key=lambda x: bowan.KINDS.index(x["구분"])):
+            out += f'<li>{tag(cls[it["구분"]], it["구분"])} <b>{e(it["해야 할 일"])}</b>'
+            if it.get("시기"):
+                out += f' <span class="when">{e(it["시기"])}</span>'
+            if it.get("학생 현황"):
+                out += f'<div class="now">학생 현황: {e(it["학생 현황"])}</div>'
+            out += f'<div class="src">근거: {e(it["근거"])}</div>' if it.get("근거") else '<div class="src">출처 없음 — 일반적인 조언</div>'
+            out += "</li>"
+        out += "</ul></div>"
+    if plan.get("읽은 학생부 범위"):
+        out += f'<p class="fine">읽은 학생부 범위: {e(plan["읽은 학생부 범위"])}</p>'
+    return out
 
 
 def student_block(s):
@@ -274,6 +298,11 @@ tr.grp td{background:var(--gbg,#f1f4f9);color:var(--g,#3b4554);font-weight:700;f
 td.num{text-align:right;white-space:nowrap;font-weight:700;font-size:15px}td.src{font-size:12px;color:var(--sub);white-space:nowrap}
 .tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap}
 .tag.ok{background:var(--okbg);color:var(--ok)}.tag.ref{background:var(--refbg);color:var(--ref)}.tag.none{background:var(--nonebg);color:var(--none)}
+.tag.adv{background:#eceef2;color:#4a5261}
+.plan{border:1px solid var(--line,#e3e6ec);border-radius:14px;padding:14px 18px;margin:12px 0}.plan h3{margin:0 0 8px;font-size:16px}
+.plan ul{list-style:none;margin:0;padding:0}.plan li{padding:10px 0;border-top:1px solid var(--line,#e3e6ec);line-height:1.55}.plan li:first-child{border-top:0}
+.plan .when{font-size:12px;color:#4a5261;border:1px solid #cfd4dc;border-radius:999px;padding:1px 8px;white-space:nowrap}
+.plan .now,.plan .src{font-size:13px;color:#5b6472;margin-top:3px}
 .tag.bad,.tag.warn{background:var(--badbg);color:var(--bad)}.tag.t{background:var(--gbg,#eef1f5);color:var(--g,#3b4554)}
 .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .bar input{flex:1;min-width:220px;max-width:440px;border:1px solid transparent;background:var(--bg);border-radius:12px;padding:10px 14px;font:inherit}
@@ -300,6 +329,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--student", help="학생 입력 파일(students/*.json)")
     p.add_argument("--list", dest="list_", help="골라 둔 목록 파일(JSON)")
+    p.add_argument("--plan", help="학생부 보완 추천 파일(JSON). 형식은 scripts/bowan.py, 예시는 examples/예시보완.json")
     p.add_argument("--title", default="")
     p.add_argument("--out", default=str(ROOT / "output" / "상담결과.html"))
     for name in ("univ", "unit", "adm", "period", "region"):
@@ -309,6 +339,12 @@ def main(argv=None):
     a = p.parse_args(argv)
 
     student = json.load(open(a.student, encoding="utf-8")) if a.student else None
+    plan = json.load(open(a.plan, encoding="utf-8")) if a.plan else None
+    if plan:
+        bad = bowan.check_plan(plan)
+        if bad:
+            print("학생부 보완 추천 파일에 문제가 있어 중단합니다:\n  - " + "\n  - ".join(bad))
+            return 1
     db = query.load()
     picks, title, missing = None, a.title, []
     if a.list_:
@@ -355,6 +391,12 @@ def main(argv=None):
     me = None
     if student and student.get("확인완료") is True:
         me = pyeonggyun.student_avg(student.get("수능", {}))[0]
+    plan_html = plan_legend = plan_fine = ""
+    if plan:
+        plan_html = f'<section><h2><span class="n">3</span>학생부 보완 추천 — 목표 대학에 맞춰 앞으로 할 일</h2>{plan_block(plan)}</section>\n'
+        plan_legend = f"<span>{tag('adv', '일반 조언')} 근거 자료가 없는 일반적인 조언</span>"
+        plan_fine = ("· 학생부 보완 추천의 '확정'은 공식 자료의 요건을 학생 자료로 직접 따진 것, '참고'는 대학·교육청 배포 자료나 학생부 글(세특·창체·행특)을 읽고 해석한 것, "
+                     "'일반 조언'은 근거 자료가 없는 조언입니다. 권장과목은 필수 이수 기준이 아니며, 추천을 따른다고 합격이 보장되지 않습니다. 과목 개설·수강 가능 여부는 학교에 확인해야 합니다.<br>\n")
     body = build_rows(rows, picks, load_side("수능최저.csv"), load_side("수능반영.csv"), load_results() + (me,), load_side("전형요소.csv"))
     today = date.today()
     doc = f"""<!DOCTYPE html>
@@ -374,8 +416,8 @@ def main(argv=None):
 <tbody>
 {body}
 </tbody></table></div></section>
-<section><h2><span class="n">3</span>표시 기준과 유의 사항</h2>
-<div class="legend"><span>{tag('ok', '확정')} 공식 자료의 값으로 계산·확인</span><span>{tag('ref', '참고')} 전년도 입결 등에 기반한 추정</span><span>{tag('none', '자료집 표에 없음')} 추정하지 않음 — 모집요강 확인</span></div>
+{plan_html}<section><h2><span class="n">{4 if plan else 3}</span>표시 기준과 유의 사항</h2>
+<div class="legend"><span>{tag('ok', '확정')} 공식 자료의 값으로 계산·확인</span><span>{tag('ref', '참고')} 전년도 입결 등에 기반한 추정</span><span>{tag('none', '자료집 표에 없음')} 추정하지 않음 — 모집요강 확인</span>{plan_legend}</div>
 <p class="fine">· 모집인원·수능 최저학력기준·수능 반영방법은 자료집 원문에서 옮긴 값입니다. 세부내용의 띄어쓰기는 원문과 다를 수 있습니다.<br>
 · 전형요소(%)는 자료집 4-2의 값입니다. '1단계(300%)'는 모집인원의 3배수를 1단계에서 선발한다는 뜻이고, '서류'는 학교생활기록부·실기/실적 증명서 등, '기타'는 체력검정·인적성검사 등입니다(원문 일러두기).<br>
 · 정시 수능 반영의 괄호 비율은 '선택 반영', 괄호 없는 비율은 '필수 반영'입니다(원문 일러두기). 이 화면은 대학별 환산점수와 합격 가능성을 계산하지 않습니다.<br>
@@ -383,7 +425,7 @@ def main(argv=None):
 · 전년도 입결(참고)은 대입정보포털 어디가(www.adiga.kr)에 실린 2026학년도 입시 결과입니다. 2026학년도는 내신 9등급제·선택형 수능이어서 2028학년도(내신 5등급제·통합형 수능) 성적과 그대로 비교할 수 없습니다.<br>
 · 학생 평균백분위는 (국어 + 수학 + (통합사회 + 통합과학) ÷ 2) ÷ 3 이며, 학생 입력이 확인 완료일 때만 2026학년도 평균백분위와의 차이(학생 값 − 2026 값)를 보여 줍니다. 어디가 평균백분위가 국어·수학·탐구 평균과 같은 행에서만 차이를 냅니다. 차이는 합격 가능성을 뜻하지 않습니다.<br>
 · 입결은 대학·캠퍼스·모집시기·전형명·모집단위 이름이 2028학년도와 모두 같은 행만 붙였습니다. 이름이 바뀐 곳은 상담에서 정한 2026학년도 이름으로 잇고 그 이름을 칸에 적었습니다. 이름이 같아도 선발 방법·모집인원이 달라졌을 수 있고, '이름이 같은 행 없음'은 입결이 없다는 뜻이 아닙니다. 환산점수는 대학마다 만점·환산식이 달라 대학끼리 비교할 수 없습니다.<br>
-· 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
+{plan_fine}· 지원 횟수: 수시 최대 6회, 정시 군별 1회(2028학년도 대학입학전형기본사항). 산업대학·전문대학·특별법에 의해 설치된 대학 등은 적용이 다릅니다.<br>
 · 대학의 학과 개편·정원 조정 등으로 내용이 바뀔 수 있으므로 원서접수 전 반드시 해당 대학의 모집요강을 확인해야 합니다.</p></section>
 </div><script>{JS}</script></body></html>"""
     out = Path(a.out)

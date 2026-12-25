@@ -68,6 +68,11 @@ def main(path):
         if not 1 <= x["등급"] <= 5:
             problems.append(f"과목 {x.get('과목')} 등급 {x['등급']} 이(가) 범위(1~5) 밖")
     print(f"| 과목별 성적 | {len(subj)}과목 입력 | |")
+    # 세특·창체·행특 글: 옮긴 건수와 읽지 못한 건수만 확인표에 보인다(글 전체는 bowan.py 재료에서 본다).
+    for key, label in (("세특", "세부능력 및 특기사항"), ("창체", "창의적 체험활동"), ("행특", "행동특성 및 종합의견")):
+        items = [x for x in hb.get(key) or [] if x.get("내용") is not None]
+        unread = sum(1 for x in items if "[읽지 못함]" in x["내용"])
+        print(f"| {label} 글 | {len(items)}건 입력" + (f" (읽지 못한 부분이 있는 글 {unread}건)" if unread else "") + f" | {note.get(key) or ''} |")
     if subj:
         an = naesin.analyze(s)
         print("\n" + naesin.markdown(an))
